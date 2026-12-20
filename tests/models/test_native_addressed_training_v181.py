@@ -174,3 +174,22 @@ def test_private_checkpoint_copy_is_exact_and_fail_closed():
     assert dst["a"].sum()==0
     _copy_exact(dst,{"a":torch.ones(2),"b":torch.ones(2)},{"a","b"})
     assert dst["a"].sum()==2
+
+
+def test_private_v150_legacy_result_schema_is_explicit_and_pinned():
+    from models.rss_vnext.native_addressed_checkpoint_v181 import (
+        _validate_result_lineage,HISTORICAL_REPOSITORY,V150_PROTOCOL_PIN,V150_PIN)
+    bindings={"a":"source"}
+    # The immutable V150 RESULTS format lacks source_bindings; the overlay
+    # is independently checked against the same binding map at load time.
+    r=dict(repository_commit=HISTORICAL_REPOSITORY,training_admission=False,
+        protocol_sha256=V150_PROTOCOL_PIN,selected_overlay=dict(sha256=V150_PIN,round=16))
+    assert _validate_result_lineage(150,r,bindings)==V150_PROTOCOL_PIN
+    with pytest.raises(ValueError,match="PRIVATE_RESULT_BINDINGS:151"):
+        _validate_result_lineage(151,r,bindings)
+    with pytest.raises(ValueError,match="PRIVATE_V150_HISTORICAL_RESULT"):
+        _validate_result_lineage(150,{**r,"source_bindings":{"x":"wrong"}},bindings)
+    with pytest.raises(ValueError,match="PRIVATE_V150_HISTORICAL_RESULT"):
+        _validate_result_lineage(150,{**r,"selected_overlay":{**r["selected_overlay"],"round":24}},bindings)
+    with pytest.raises(ValueError,match="PRIVATE_V150_HISTORICAL_RESULT"):
+        _validate_result_lineage(150,{**r,"protocol_sha256":"wrong"},bindings)

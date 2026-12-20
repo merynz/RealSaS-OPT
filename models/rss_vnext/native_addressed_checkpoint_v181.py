@@ -31,6 +31,8 @@ DENSITY_PINS={177:"384a82952f70903aedf255f43f6efe8e49585245817b3ac5d79c1bb1705c3
               178:"ef867978c0706183c652d32e16d912c2afccc813754666d8e341f500f084b9b4",
               179:"01e8c0688e6d5caf7a1772b3f7a7be926aebb3a37902999af21293867602d512"}
 BASE_PIN="d9ed680c6f178e14b71d03344f5a76e3f1409e3db387f4a9377be9fa94bac096"
+V150_PROTOCOL_PIN="4acfe97dfa3812ebe6c6d1a06e480a08038d380f14e97dfc606d4b1a275dd1c9"
+V150_PIN="320e0ae80aedcfe66af6d6485cde844fba6c22ec5aa08827669e8193588d1190"
 V164_PIN="c443aa8e6733816c8aea9a364be7e1363d1757345c8b0e217222b042a41df201"
 D="tessa.material_domain."
 COUNT=D+"record_codec.base.count_head."
@@ -71,6 +73,27 @@ def _copy_exact(destination,values,expected):
     for k,v in values.items():destination[k].copy_(v.to(destination[k]))
 
 
+def _validate_result_lineage(v,r,bindings):
+    """V150's pinned RESULTS has no top-level source bindings.
+
+    Its exact selected weight overlay carries the binding map and plan;
+    restore_historical_native_v181 checks both before copying any V150
+    tensor. Every other result must carry its own matching binding map.
+    """
+    require180(r.get("repository_commit")==HISTORICAL_REPOSITORY
+        and not r.get("training_admission",False),"PRIVATE_RESULT_LINEAGE:"+str(v))
+    if v==150:
+        selected=r["selected_overlay"]
+        require180(r["protocol_sha256"]==V150_PROTOCOL_PIN
+            and selected["sha256"]==V150_PIN and selected["round"]==16
+            and ("protocol_sha256" not in selected or selected["protocol_sha256"]==V150_PROTOCOL_PIN)
+            and ("source_bindings" not in r or r["source_bindings"]==bindings),
+            "PRIVATE_V150_HISTORICAL_RESULT")
+        return V150_PROTOCOL_PIN
+    require180(r.get("source_bindings")==bindings,"PRIVATE_RESULT_BINDINGS:"+str(v))
+    return r.get("protocol_sha256")
+
+
 @torch.no_grad()
 def restore_historical_native_v181(model,*,result_files,checkpoint_files,expected_source_bindings):
     """All paths are private local files. Start from a fresh CPU V181 builder.
@@ -86,9 +109,7 @@ def restore_historical_native_v181(model,*,result_files,checkpoint_files,expecte
     results={v:json.loads(_pin(result_files[v],RESULT_PINS[v]).read_text()) for v in RESULT_PINS}
     bindings=results[149]["source_bindings"]
     require180(bindings==expected_source_bindings and bool(bindings),"PRIVATE_SOURCE_BINDINGS")
-    for v,r in results.items():
-        require180(r["repository_commit"]==HISTORICAL_REPOSITORY and r["source_bindings"]==bindings
-            and not r.get("training_admission",False),"PRIVATE_RESULT_LINEAGE")
+    protocols={v:_validate_result_lineage(v,r,bindings) for v,r in results.items()}
     rec={149:results[149]["checkpoint"]}
     rec.update({v:results[v]["candidate_overlay" if v in (161,162) else "selected_overlay"] for v in OVERLAYS})
     require180(rec[149]["sha256"]==BASE_PIN and rec[149]["bytes"]==3002012486
@@ -113,11 +134,12 @@ def restore_historical_native_v181(model,*,result_files,checkpoint_files,expecte
     for v in OVERLAYS:
         q=_load(checkpoint_files[v],rec[v])
         require180(q["schema"]=="BUSTED."+SCHEMAS[v]+".v1"
-            and q["protocol_sha256"]==rec[v]["protocol_sha256"]
+            and q["protocol_sha256"]==(protocols[v] if v==150 else rec[v]["protocol_sha256"])
             and q["source_bindings"]==bindings and q["source_validation_plan_sha256"]==PLAN
             and not q.get("training_admission",False)
             and set(q["parameter_names"])==expected[v],"PRIVATE_OVERLAY:"+str(v))
-        if v==150:require180(q["parent_checkpoint_sha256"]==rec[149]["sha256"],"PRIVATE_V150_PARENT")
+        if v==150:require180(q["parent_checkpoint_sha256"]==rec[149]["sha256"]
+            and q["round"]==rec[150]["round"],"PRIVATE_V150_PARENT")
         else:require180(q["parent_checkpoint"]==rec[149],"PRIVATE_OVERLAY_PARENT")
         if v==163:
             require180(all(torch.equal(q["model_delta"][k],params[k].cpu())

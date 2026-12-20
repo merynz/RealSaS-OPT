@@ -102,13 +102,94 @@ def activate_native_tessa_v66(model,*,component_balanced=False):
     d.record_codec=NativeRefinedMaterialRecordCodecV66(d.record_codec)
     return d
 
+# Source migration of the retained V143/V152 architecture, not its actor-fit
+# parameter values. A distinct revision prevents an old V134 pilot manifest
+# from admitting this changed parameter topology.
+RESIDUAL_READOUT_REVISION = "NATIVE_TESSA_V66_V143_SURFACE_V152_COUNT_V1"
+
+
+class NativeSurfaceResidualV143(nn.Module):
+    """Same source-free bind-position readout used in the retained V149 base."""
+    def __init__(self, linear):
+        super().__init__()
+        if type(linear) is not nn.Linear or linear.out_features != 3:
+            raise ValueError("NATIVE_V143_SURFACE_READOUT_ABI")
+        self.weight, self.bias = linear.weight, linear.bias
+        d, h = linear.in_features, 512
+        self.residual = nn.Sequential(
+            nn.LayerNorm(d), nn.Linear(d, h), nn.GELU(),
+            nn.Linear(h, h), nn.GELU(), nn.Linear(h, 3),
+        ).to(linear.weight)
+        nn.init.zeros_(self.residual[-1].weight)
+        nn.init.zeros_(self.residual[-1].bias)
+
+    def forward(self, x):
+        return F.linear(x, self.weight, self.bias) + self.residual(x)
+
+
+class SharedCountResidualV152(nn.Module):
+    """Same per-record count head; no source count enters forward."""
+    def __init__(self, linear):
+        super().__init__()
+        if type(linear) is not nn.Linear:
+            raise ValueError("NATIVE_V152_COUNT_READOUT_ABI")
+        self.in_features, self.out_features = linear.in_features, linear.out_features
+        self.weight, self.bias = linear.weight, linear.bias
+        self.residual = nn.Sequential(
+            nn.LayerNorm(self.in_features), nn.Linear(self.in_features, 256),
+            nn.GELU(), nn.Linear(256, self.out_features),
+        ).to(linear.weight)
+        nn.init.zeros_(self.residual[-1].weight)
+        nn.init.zeros_(self.residual[-1].bias)
+
+    def forward(self, h):
+        return F.linear(h, self.weight, self.bias) + self.residual(h)
+
+
+def activate_native_residual_readouts_v1(model):
+    """Explicit pre-optimizer source migration in the existing native owners.
+
+    This does not load a diagnostic overlay, change source targets, or
+    qualify this revision for the V134 plan. Both forward paths are the
+    existing owner's decoder; no alternate execution path is introduced.
+    """
+    from .material_bind_relation_v1 import MaterialBindRelationHeadV1
+    if not (model.cfg.material_native_local_trs_readout and
+            model.cfg.material_native_only_graph):
+        raise ValueError("NATIVE_RESIDUAL_READOUT_GRAPH_REQUIRED")
+    d = model.tessa.material_domain
+    codec, bind = d.record_codec, d.record_bind_relation
+    if (type(codec) is not NativeRefinedMaterialRecordCodecV66 or
+            codec.revision != REVISION or
+            type(codec.base.count_head) is not nn.Linear or
+            type(bind) is not MaterialBindRelationHeadV1 or
+            type(bind.surface) is not nn.Linear):
+        raise ValueError("NATIVE_RESIDUAL_READOUT_ABI")
+    # Construct both before changing either owner; retain weight parameter
+    # identities and old key paths while adding only zero-init residual keys.
+    surface = NativeSurfaceResidualV143(bind.surface)
+    count = SharedCountResidualV152(codec.base.count_head)
+    surface.train(bind.surface.training)
+    count.train(codec.base.count_head.training)
+    bind.surface = surface
+    codec.base.count_head = count
+    codec.revision = RESIDUAL_READOUT_REVISION
+    return d
+
+
 def make_busted_native_capacity_model_v66(*,vision_encoder,native_graph_readout_policy="CAUSAL_JOINT_V1",
-        native_dual_skin=False):
+        native_dual_skin=False,native_residual_readouts=False):
     """Selected next native model entry; old V8 builder remains historical."""
+    if (type(native_residual_readouts) is not bool or
+            (native_residual_readouts and (not native_dual_skin or
+             native_graph_readout_policy != "FACTORIZED_NATIVE_GRAPH_STRUCTURE_V1"))):
+        raise ValueError("NATIVE_RESIDUAL_READOUT_SELECTION")
     from .native_capacity_profile_v8 import make_busted_native_capacity_config_v8
     from .unified_character_model import RSSvNextUnifiedCharacterModel
     model=RSSvNextUnifiedCharacterModel(make_busted_native_capacity_config_v8(
         native_graph_readout_policy=native_graph_readout_policy,
         native_dual_skin=native_dual_skin),vision_encoder=vision_encoder)
     activate_native_tessa_v66(model,component_balanced=native_dual_skin)
+    if native_residual_readouts:
+        activate_native_residual_readouts_v1(model)
     return model

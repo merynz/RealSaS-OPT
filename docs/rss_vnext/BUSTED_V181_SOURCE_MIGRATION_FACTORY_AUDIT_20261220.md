@@ -348,3 +348,57 @@ receipt. Do not call this production-qualified or an exact repeat. No learned
 reviewer and no IRIS/FLOW implementation.
 
 Actual selected learning rates verified from the stage-local overrides (not the early notebook RATES declaration): V159 mechanics 1.5e-4 / surface 1e-4; V163 mechanics 1e-4. The V163 shared origin ridge uses all FIT commands and existing terminal input features, and candidate FIT selection also protects matrix condition and relative singular spectrum.
+
+### Follow-up: V150 and V161–162 warm-state path; private restoration
+
+- V150 now captures real frozen pre-record/pre-coupler tensors from the
+  verified projected diagnostic, verifies live reopen parity against D/Z and
+  all three geometry losses, and reopens both actual trainable owners per
+  gradient step. Fresh active AdamW, two actor losses per step, bounded
+  FIT-only selection. No stale D/Z cache, no source pointer training.
+- V161 uses full LBS pullback Gram per vertex from every FIT command,
+  area-weighted actor-macro FP64 block normal equations, RMS feature scaling,
+  coordinate-vs-physical ridge controls and 80/20 vertex probes. The actual
+  V143 head is residual-plus-linear; the historical notebook's Linear-only
+  type assertion is incompatible with that ABI. Here solve the linear skip
+  correction around the *full* live head and freeze the nonlinear branch.
+  This is an explicit engineering adaptation, not historical bit parity.
+- V162 uses shared actual terminal input prehooks for the 15+12 native AXIS
+  parameters, joint probes, RMS-scaled multi-output Cholesky, alpha-zero
+  control with .125/.25/.5/1 proposals and FIT-only replay retention.
+  The selected warm states alone are not admission: both stages historically
+  HOLD standalone. Re-capture after each warm solve to pin the changed parent,
+  then run the V161 64-step / V162 96-step mechanics-only candidate calibration
+  with explicit V159 FIT anchors. Fresh optimizer and bounded coverage can
+  change trajectories; don't claim optimizer-state parity.
+- `native_addressed_checkpoint_v181.py` now contains an explicit historical
+  loader; exact results and weights are SHA256-bound, full base versus future
+  parameter additions checked, overlay owners name/shape/dtype checked, and
+  selected density modules/statistics restored. This is private weight
+  restoration only; no optimizer or RNG replay. Verified archived result file
+  pins for V159/161/162/163/164/177/178/179 match the executed notebook.
+- `tools/truth_foundry/native_addressed_private_replay_v181.py` provides a
+  serial actor replay candidate using the actual integrated owners, wire write,
+  read and target-free decode, then source-addressed evaluation on complete
+  FIT/held commands. It retains every actor HOLD and compares to the pinned
+  V181 clean metrics. The proposed tolerance (1.10 historical + 5e-5) is a
+  migration check, not a newly approved product threshold. Exact topology,
+  graph and packet stress/corruption courts remain independently required.
+  A source or weight HOLD must not be silently replaced by a proxy.
+
+**Private run contract:** In the original private notebook environment, keep
+its pinned source reconstruction and review data (no GitHub upload); construct
+`make_busted_native_capacity_model_v66(vision_encoder=ForbiddenVision(),
+native_graph_readout_policy="FACTORIZED_NATIVE_GRAPH_STRUCTURE_V1",
+native_dual_skin=True,native_residual_readouts=True,native_addressed_codec=True)`
+on CPU. Use a fresh model. Provide integer-version-keyed local file mappings
+for all `RESULT_PINS` and corresponding checkpoint files, original V181
+RESULTS.json, a case_factory(actor) returning the validated F16 invocation,
+projection review bytes/hash/binding and AXIS3 review, a new private output
+directory and explicit resource limits. Call `run_private_replay_v181`. It
+writes one packet and receipt per actor plus an aggregate, no training or
+admission. Failure invalidates a partially restored model; start fresh.
+This runner is not yet executed on the original private assets/checkpoints;
+the source gate runs only public synthetic tests. The private environment
+must supply pinned original files and the original notebook's source
+registration adapter. Do not claim the full independent court passed.

@@ -550,6 +550,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         verified["frame_supervision"])
     del verified
     cfg=model.axis.config
+    geometry_fit_inputs=None
     if projected is None:
         encoded=codec.encode_native_trs_record_candidate_v1(record=record,payload=payload,
             role_ids=roles,frames=frames,dof=dof,frame_known_mask=frame_known,
@@ -570,9 +571,14 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         w.replay_geometry_v1()
         ctx=codec.record_bind_relation.encode_native_context(xyz,joints,w.vertices,
             targets["bind_parameters"].to(w.vertices),reference_pose=pose)
-        z,topology=codec._encode_record_payload_v1(witness=w,xyz=xyz,bind_context=ctx,
+        from .material_record_refinement_v66 import ADDRESS_ANCHORED_REVISION
+        capture_geometry=stationary_capture and getattr(codec.record_codec,"revision",None)==ADDRESS_ANCHORED_REVISION
+        encoded=codec._encode_record_payload_v1(witness=w,xyz=xyz,bind_context=ctx,
             skin=gt,joint_xyz=joints,parents=torch.tensor(parents,device=xyz.device),
-            role_ids=roles,frames=frames,dof=dof,appearance=appearance,geometry_candidate=True)
+            role_ids=roles,frames=frames,dof=dof,appearance=appearance,geometry_candidate=True,
+            capture_prepared=capture_geometry)
+        if capture_geometry:z,topology,geometry_fit_inputs=encoded
+        else:z,topology=encoded
     if bound is not None:
         from tools.truth_foundry.native_trs_structural_binding_candidate_v1 import native_record_target_fields_v1
         if native_record_target_fields_v1(topology)!=bound["identity"]["channels"]["tessa_record"]["target"]:
@@ -780,6 +786,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
            if "vertex_latent" in fsq else {}),
         **({"native_dual_snapshot_inputs":dual_snapshot} if dual_snapshot else {}),
         native_record_targets=topology,
+        **({"native_geometry_fit_inputs":geometry_fit_inputs} if geometry_fit_inputs is not None else {}),
         **({"native_residual_fit_base":core["native_residual_base"]}
            if stationary_capture and graph_first and "native_residual_base" in core else {}),
         **({"axis_readout_inputs_v77":axis_v77_inputs} if axis_v77_inputs is not None else {}),

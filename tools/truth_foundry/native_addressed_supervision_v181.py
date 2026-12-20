@@ -130,7 +130,7 @@ def capture_factory_native_training_bank_v181(model,*,source_invocation,
     from models.rss_vnext.native_execution_v1 import native_execution_v1
     from models.rss_vnext.skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
     from models.rss_vnext.material_record_refinement_v66 import ADDRESS_ANCHORED_REVISION
-    if stage not in ("V159_ACTION","V163_CONSTRAINED","V164_CARDINALITY","V181_DENSITY","V152_MIRA","V155_PARENT"):
+    if stage not in ("V159_ACTION","V163_CONSTRAINED","V164_CARDINALITY","V181_DENSITY","V152_MIRA","V155_PARENT","V150_GEOMETRY","V161_SURFACE","V162_CHART"):
         raise ValueError("FACTORY_V181_TRAINING_STAGE")
     if model.tessa.material_domain.record_codec.revision!=ADDRESS_ANCHORED_REVISION:
         raise ValueError("FACTORY_V181_TRAINING_REVISION")
@@ -156,6 +156,22 @@ def capture_factory_native_training_bank_v181(model,*,source_invocation,
             targets=align_native_addressed_targets_v181(base,result,dict(parents=t["parents"],
                 bind_xyz=t["bind_xyz"],bind_parameters=t["bind_parameters"],pose=t["reference_pose"],skin=bound["skin"]))
             bank=residual_fit_rows_v181(base,targets)
+        elif stage=="V150_GEOMETRY":
+            from dataclasses import fields
+            from models.rss_vnext.native_addressed_warm_fit_v181 import geometry_reopen_v150
+            r=result["native_record_targets"]
+            bank={**result["native_geometry_fit_inputs"],"record_targets":
+                {f.name:getattr(r,f.name) for f in fields(r) if f.name!="policy"}}
+            z,opened,_,terms=geometry_reopen_v150(d,bank)
+            original=result["latent"]
+            xyz=opened.realize(r.counts).xyz[r.raw_to_flat]
+            if not (torch.equal(z.surface.cells,original.surface.cells)
+                    and torch.allclose(z.surface.codes,original.surface.codes,atol=5e-5,rtol=5e-5)
+                    and torch.allclose(z.articulation,original.articulation,atol=5e-5,rtol=5e-5)
+                    and torch.allclose(xyz,result["decoded"].xyz[0],atol=5e-5,rtol=5e-5)
+                    and all(torch.allclose(terms[key],result["terms"][key],atol=5e-5,rtol=5e-5)
+                        for key in ("position","record_count","record_local_geometry"))):
+                raise ValueError("FACTORY_V150_GEOMETRY_CACHE_PARITY")
         elif stage=="V152_MIRA":
             from models.rss_vnext.native_addressed_training_v181 import sampled_mira_forward_v144
             s=result["native_dual_snapshot_inputs"]["tensors"]

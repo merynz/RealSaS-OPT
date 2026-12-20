@@ -54,7 +54,7 @@ def test_mechanics_objectives_use_only_fit_and_live_predictions():
         target_bind_xyz=t["bind_xyz"],parents=parents,area=torch.ones(4),skin=w,target_skin=w,
         decoded_xyz=ref,z=z,fit_ids=("fit0","fit1"),held_ids=("held",),
         fit_motion=cmd,fit_xyz=ref[None].repeat(2,1,1))
-    for stage in ("V159_ACTION","V163_CONSTRAINED"):
+    for stage in ("V159_ACTION","V161_SURFACE","V162_CHART","V163_CONSTRAINED"):
         delta=torch.tensor(.001,requires_grad=True)
         pred=NativeMaterialBindRelationV1(bind.xyz+delta,bind.parameters)
         loss=mechanics_objective_v181(pred,pose,bank,torch.arange(4),(0,1),
@@ -120,3 +120,57 @@ def test_v163_shared_origin_ridge_is_shared_and_reduces_fit_error():
     B=fit_shared_origin_ridge_v163(X,Y)
     assert B.shape==(X.shape[1],3)
     assert float((X@B-Y).square().mean())<float(Y.square().mean())*.01
+
+
+def test_v150_frozen_inputs_reopen_real_geometry_and_articulation_owners():
+    from dataclasses import fields
+    from models.rss_vnext.material_domain_v1 import MaterialDomainV1
+    from models.rss_vnext.material_record_codec_v1 import MaterialRecordCodecV1
+    from models.rss_vnext.material_record_address_v1 import MaterialRecordPolicyV1,native_material_record_targets_v1
+    from models.rss_vnext.material_record_refinement_v66 import NativeRefinedMaterialRecordCodecV66
+    from models.rss_vnext.material_record_exchange_v1 import MaterialRecordArticulationCouplerV1
+    from models.rss_vnext.native_addressed_warm_fit_v181 import geometry_reopen_v150,geometry_loss_v150
+    class Domain(nn.Module):
+        _encode_prepared_record_payload_v1=MaterialDomainV1._encode_prepared_record_payload_v1
+        decode_native_records_v1=MaterialDomainV1.decode_native_records_v1
+        def __init__(self):
+            super().__init__()
+            self.record_codec=NativeRefinedMaterialRecordCodecV66(MaterialRecordCodecV1(
+                width=16,code_width=8,heads=4,policy=MaterialRecordPolicyV1((-1.,-1.,-1.),.25,8)))
+            self.record_coupler=MaterialRecordArticulationCouplerV1(16,8,4,1)
+            self.articulation_code=nn.Linear(16,5);self.articulation_decode=nn.Linear(8,16)
+    m=Domain();x=torch.tensor([[0.,0.,0.],[.1,0.,0.],[0.,.1,0.],[.3,.1,0.]])
+    t=native_material_record_targets_v1(x,torch.tensor([[0,1,2],[1,3,2]]),policy=m.record_codec.policy)
+    bank=dict(vertices=x,surface_features=torch.randn(4,16),joint_xyz=torch.randn(2,3),
+        joint_features=torch.randn(2,16),record_targets={f.name:getattr(t,f.name) for f in fields(t) if f.name!="policy"})
+    before=fit_bank_digest_v181(bank)
+    _,_,_,terms=geometry_reopen_v150(m,bank)
+    geometry_loss_v150(terms).backward()
+    for mod in (m.record_codec,m.record_coupler,m.articulation_code,m.articulation_decode):
+        assert any(p.grad is not None and torch.isfinite(p.grad).all() and p.grad.abs().sum()>0 for p in mod.parameters())
+    assert before==fit_bank_digest_v181(bank)
+
+
+def test_coupled_surface_ridge_and_shared_multioutput_known_solution():
+    from models.rss_vnext.native_addressed_warm_fit_v181 import coupled_normal_equation_v161,solve_ridge_v181
+    X=torch.tensor([[1.,0.],[0.,1.],[1.,1.],[2.,1.]],dtype=torch.float64)
+    C=torch.tensor([[.5,-.2,.1],[.2,.7,-.4]],dtype=torch.float64)
+    G=torch.tensor([[2.,.5,.1],[.5,1.,.2],[.1,.2,3.]],dtype=torch.float64).expand(len(X),3,3)
+    H,r=coupled_normal_equation_v161(X,X@C,G,torch.ones(len(X),dtype=torch.float64))
+    q,receipt=solve_ridge_v181(H,r,1e-10)
+    assert torch.allclose(q.reshape(3,2).T,C,atol=1e-7,rtol=1e-7)
+    assert receipt["relative_normal_residual"]<1e-8
+    q,_=solve_ridge_v181(X.T@X,X.T@(X@C),1e-10)
+    assert torch.allclose(q,C,atol=1e-7,rtol=1e-7)
+
+
+def test_private_checkpoint_copy_is_exact_and_fail_closed():
+    from models.rss_vnext.native_addressed_checkpoint_v181 import _copy_exact
+    dst={"a":torch.zeros(2),"b":torch.zeros(2)}
+    with pytest.raises(ValueError,match="PRIVATE_CHECKPOINT_KEYS"):
+        _copy_exact(dst,{"a":torch.ones(2)},{"a","b"})
+    with pytest.raises(ValueError,match="PRIVATE_CHECKPOINT_TENSOR"):
+        _copy_exact(dst,{"a":torch.ones(2),"b":torch.ones(3)},{"a","b"})
+    assert dst["a"].sum()==0
+    _copy_exact(dst,{"a":torch.ones(2),"b":torch.ones(2)},{"a","b"})
+    assert dst["a"].sum()==2

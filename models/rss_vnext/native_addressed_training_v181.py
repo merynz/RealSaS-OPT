@@ -86,7 +86,7 @@ def mechanics_objective_v181(bind,pose,bank,idx,rows,*,stage,anchor,dual=(0.,0.)
     measurement or auxiliary replay only. Commands contain only FIT states.
     Coordinates are raw verified vertex/joint addresses, never matched by NN.
     """
-    require180(stage in ("V159_ACTION","V163_CONSTRAINED"),"MECHANICS_STAGE")
+    require180(stage in ("V159_ACTION","V161_SURFACE","V162_CHART","V163_CONSTRAINED"),"MECHANICS_STAGE")
     _require_fit_rows(bank,rows)
     t=bank["target_pose"];q=bank["target_bind"];x=bank["target_bind_xyz"]
     txyz=t["reference_xyz"];parents=bank["parents"]
@@ -139,10 +139,16 @@ def mechanics_objective_v181(bind,pose,bank,idx,rows,*,stage,anchor,dual=(0.,0.)
             _robust((pose["output_origin_offset"]-t["output_origin_offset"])/scale).mean()]).mean()
         sm=native_local_trs_skin_matrices_v1(parents,
             **native_reference_relative_trs_v1(_trs(t),_trs(t),cmd),inverse_bind=source.inverse_bind())
-        loss=(.25*base+1.2*rl+.8*guard+.70*tl+.18*per(rs,rn)+.30*tail(per(ds,mn))
-            +.30*chart+.25*relative_log_spectrum_v181(ref["matrices"],source_mats)
-            +.10*relative_log_spectrum_v181(mats,sm)+dual[0]*rl+dual[1]*tl
-            +.15*_robust((pose["output_origin_offset"]-t["output_origin_offset"])/extent2.sqrt().clamp_min(.05)).mean())
+        spec=relative_log_spectrum_v181(ref["matrices"],source_mats)
+        if stage=="V161_SURFACE":
+            norm=torch.maximum(scale.square()*.0025,scale.new_tensor(anchor.motion_rmse**2)).clamp_min(1e-5)
+            temporal=lambda e:tail((e.square().sum(-1)*area[None]).sum(-1)/norm)
+            loss=base+.70*temporal(d)+.35*temporal(ds)+.30*chart+.20*spec
+        else:
+            loss=(.25*base+1.2*rl+.8*guard+.70*tl+.18*per(rs,rn)+.30*tail(per(ds,mn))
+                +.30*chart+.25*spec+.10*relative_log_spectrum_v181(mats,sm))
+            if stage=="V163_CONSTRAINED":
+                loss=loss+dual[0]*rl+dual[1]*tl+.15*_robust((pose["output_origin_offset"]-t["output_origin_offset"])/extent2.sqrt().clamp_min(.05)).mean()
     require180(_finite(loss),"MECHANICS_LOSS_NONFINITE")
     return loss
 
@@ -166,6 +172,8 @@ def _owner_groups(model,stage):
     require180(d.record_codec.revision==ADDRESS_ANCHORED_REVISION,"TRAINING_REVISION")
     if stage=="V159_ACTION":
         return [(axis.v156_latent_mechanics,.00015),(d.record_bind_relation.surface,.0001)]
+    if stage in ("V161_SURFACE","V162_CHART"):
+        return [(axis.v156_latent_mechanics,.00015)]
     if stage=="V163_CONSTRAINED":
         return [(axis.v156_latent_mechanics,.0001)]
     if stage=="V164_CARDINALITY":
@@ -417,12 +425,12 @@ def fit_native_owner_candidate_v181(model,captures,*,stage,fit_ids,held_ids=(),d
     poses=2 if stage=="V159_ACTION" else 4
     coverage=max(math.ceil(max(len(b[k][1]) for k in ("record","owner"))/1024)
         if count else math.ceil(len(b["fit_ids"])/poses) for b in banks.values())
-    default=80 if stage=="V163_CONSTRAINED" else 96
+    default={"V161_SURFACE":64,"V162_CHART":96,"V163_CONSTRAINED":80}.get(stage,96)
     budget=max(default,coverage) if steps is None else steps
     require180(type(budget) is int and budget>=coverage,"CANDIDATE_FULL_COVERAGE")
-    require180(stage!="V163_CONSTRAINED" or (fit_anchors is not None and set(fit_anchors)==set(fit)),
+    require180(stage not in ("V161_SURFACE","V162_CHART","V163_CONSTRAINED") or (fit_anchors is not None and set(fit_anchors)==set(fit)),
         "V163_V159_FIT_ANCHORS_REQUIRED")
-    rng=torch.Generator().manual_seed({"V159_ACTION":15947,"V163_CONSTRAINED":16347,"V164_CARDINALITY":16447}[stage])
+    rng=torch.Generator().manual_seed({"V159_ACTION":15947,"V161_SURFACE":16147,"V162_CHART":16247,"V163_CONSTRAINED":16347,"V164_CARDINALITY":16447}[stage])
     seq={}
     for a,b in banks.items():
         if count:seq[a]={k:torch.randperm(len(b[k][1]),generator=rng) for k in ("record","owner")}
@@ -452,7 +460,7 @@ def fit_native_owner_candidate_v181(model,captures,*,stage,fit_ids,held_ids=(),d
                 weights=(("reference_rmse",.3),("motion_rmse",.5),("worst_motion_rmse",.2)) if stage=="V159_ACTION" else (
                     ("reference_rmse",.45),("motion_rmse",.30),("source_weight_replay_rmse",.15),("worst_motion_rmse",.10))
                 score+=sum(w*r[k]/max(limits.get(k,b[k]),1e-5) for k,w in weights)
-            if stage=="V163_CONSTRAINED":
+            if stage in ("V162_CHART","V163_CONSTRAINED"):
                 for k in ("matrix_condition","relative_log_spectrum"):
                     gaps.append(max(0.,sum(r[k] for r in m.values())/max(1.15*sum(r[k] for r in baseline.values()),1e-5)-1.))
             return (sum(g>0 for g in gaps),max(gaps),score/len(m))
@@ -512,7 +520,8 @@ def fit_native_owner_candidate_v181(model,captures,*,stage,fit_ids,held_ids=(),d
         fit_ids=list(fit),held_ids=list(held_ids),parameter_names=list(names),steps=budget,
         minimum_coverage_steps=coverage,selected_steps=selected,history=logs,baseline=baseline,
         selected_fit_metrics=final,origin_proposal=origin_receipt,teacher_admission=False,training_admission=False,
-        independent_held_and_free_replay_court_required=True,optimizer_resume_supported=False)
+        independent_held_and_free_replay_court_required=True,optimizer_resume_supported=False,
+        standalone_historical_hold=stage in ("V161_SURFACE","V162_CHART"))
     return {**receipt,"receipt_sha256":digest_json(receipt)}
 
 

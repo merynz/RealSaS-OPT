@@ -45,6 +45,59 @@ points = source.surface_points(face_rows, barycentric, pose_index=pose_index)
 
 The two manifest digests are trust roots supplied by the caller, not generated from unverified bytes during loading. The legacy compact R chart and its fitted parameters are not loaded. The W32 authority is independently bound to the exact stored M/A packets. Stored M cells are authoritative addresses even if an offset rounds onto an adjacent boundary. G features remain in their native orientation and the explicit source link mask distinguishes missing support. M vertex/face rows are actor-local ordered addresses, not invented global IDs; the raw source vertex inventory is bound by its digest. Historical graph role candidates and optional reviewed surface-role candidates are not verified complete semantic labels.
 
+### Additive immutable source-address readback (PR-A)
+
+The verified loader retains the original packet arrays in addition to the
+historical decoded arrays. The stored material and graph cells are not
+reconstructed by flooring decoded positions. All loaded source address
+arrays and weights use immutable byte backing; a caller cannot re-enable
+NumPy write access to the source arrays. Existing decoded values, row order,
+and replay functions retain their semantics.
+
+- `source.M_packet.coordinates` and `source.A_packet.coordinates` preserve
+  original `cell`, `offset`, `bits`, `escape_row`, and `escape_xyz`. M keeps
+  the ordered raw face corner pointers; A keeps the original parent pointers,
+  source node IDs, and historical role candidates. Signed exterior graph
+  pivots are preserved independently of G.
+- `source.G_address.original_link` is the exact lookup of the stored material
+  cell, `effective_link` is the existing G link after an explicit pinned
+  patch. `exact_mask`, `patch_mask`, and `missing_mask` partition material
+  occurrences. The packet may explicitly override a material cell which
+  already has exact G support; preserve both links. Missing support does not
+  acquire a nearest cell, and G is not the material address.
+- `source.local_motion_packet` preserves the raw local affine deltas,
+  reference and source pose rows, and the sampled FIT/held arrays. A finite
+  singular parent affine can make different local deltas produce the same
+  global skin matrices; global transforms cannot serve as a substitute for
+  the original deltas. The replay reference remains distinct from an
+  authored joint frame or legal control.
+- `source.source_binding` exposes the verified source vertex-pack digest,
+  exact M/A/G/patch/motion/W32 packet hashes, and versioned source, face/corner,
+  and pose scope digests. Scope digests bind the actor and externally pinned
+  manifest; face order and pose IDs cannot be silently reused after a source
+  packet changes. No unavailable raw vertex or face IDs are invented.
+
+For an address-bearing external source observation, an independent caller
+must record the verified source scope when constructing the observation.
+Requiring that scope during readout guards against mixing actor-local
+face/corner or pose rows from different packets:
+
+```python
+# The expected digests were captured when the external source observation
+# was constructed, not derived from a potentially mismatched new source.
+source.require_source_scope(expected_source_scope_sha256)
+points = source.surface_points(
+    face_rows, barycentric, pose_index=pose_index,
+    face_corner_scope_sha256=expected_face_corner_scope_sha256,
+    pose_scope_sha256=expected_pose_scope_sha256,
+)
+```
+
+Historical unbound queries remain available for backward compatibility.
+This is an additive source reader, not source encoding, semantic inference,
+attachment policy, generated G or V181 adaptation. No packet revision or
+private source object is introduced into the public repository.
+
 The existing source-use gate remains authoritative for training/evaluation purposes. Source replay opt-in does not grant Factory actor use. Existing native release and decoder gates are unchanged.
 
 This first implementation reads G/M/A/W32, sampled affine replay and optional physical-role candidates. It does not yet implement all typed $\Sigma$ tasks, the source encoder or an attachment policy. Physical layer labels are optional reviewed source evidence. Unavailable source labels are masked rather than encoded as a negative or an `unknown` positive class. Derived chain mass, conditional joint mass, graph paths and category aggregate mass can be computed from their defined inputs rather than duplicated as independent dense supervision. A physical surface role is not a legal removal instruction, and a material/graph label does not establish a directed attachment.

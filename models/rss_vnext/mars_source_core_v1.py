@@ -154,6 +154,137 @@ def _readonly(a):
     return a
 
 
+def _immutable_array(a):
+    """A byte-backed array view whose writeability cannot be re-enabled.
+
+    Keep raw packet dtype and shape, including scalar and empty arrays.
+    Each new view has its own immutable backing bytes rather than a mutable
+    alias to the loader's transient NPZ arrays.
+    """
+    return np.frombuffer(a.tobytes(order="C"), dtype=a.dtype).reshape(a.shape)
+
+
+def _scope_digest(tag, **fields):
+    """Versioned domain separation for exact external packet addresses."""
+    return _digest(json.dumps({"domain": tag, **fields}, sort_keys=True,
+                              separators=(",", ":"), ensure_ascii=True).encode("utf-8"))
+
+
+@dataclass(frozen=True)
+class OccurrenceCoordinatePacket:
+    """Original stored cell / quantized offset / exact escape rows.
+
+    `cell` is authoritative even when the decoded coordinate falls on its
+    upper boundary. Do not regenerate `cell` from the decoded XYZ.
+    """
+    cell: np.ndarray
+    offset: np.ndarray
+    bits: int
+    escape_row: np.ndarray
+    escape_xyz: np.ndarray
+    material: bool
+
+    @classmethod
+    def from_verified(cls, packet, bits, *, material):
+        return cls(*map(_immutable_array, (packet["cell"], packet["offset"])),
+                   bits, *map(_immutable_array, (packet["escape_row"],
+                                                 packet["escape_xyz"])),
+                   material)
+
+    def decode(self):
+        return decode_occurrence_coordinates(
+            self.cell, self.offset, self.bits, self.escape_row, self.escape_xyz,
+            material=self.material)
+
+
+@dataclass(frozen=True)
+class MaterialAddressPacket:
+    """Ordered material occurrence rows and ordered indexed face corners."""
+    coordinates: OccurrenceCoordinatePacket
+    faces: np.ndarray
+
+
+@dataclass(frozen=True)
+class ArticulationAddressPacket:
+    """Actor-local raw graph: no ID or row remapping."""
+    coordinates: OccurrenceCoordinatePacket
+    parent: np.ndarray
+    source_node_ids: np.ndarray
+    role_candidate: np.ndarray
+
+
+@dataclass(frozen=True)
+class GAddressProvenance:
+    """Independent shape-G addresses for M rows, including repairs.
+
+    Original exact G lookup remains available even when a verified patch
+    overrides it. Exactly one of exact_mask / patch_mask / missing_mask is
+    true for every material row. Neither G features nor nearby G cells define
+    the material address.
+    """
+    original_link: np.ndarray
+    effective_link: np.ndarray
+    patch_index: np.ndarray
+    patch_cell: np.ndarray
+    exact_mask: np.ndarray
+    patch_mask: np.ndarray
+    missing_mask: np.ndarray
+
+
+@dataclass(frozen=True)
+class LocalMotionPacket:
+    """Original raw local affine deltas and exact source sampled scope.
+
+    Reconstructing local deltas from global skin matrices is not generally
+    possible (a finite singular parent affine may be valid here).
+    """
+    delta_local: np.ndarray
+    reference_index: np.ndarray
+    pose_ids: np.ndarray
+    train_pose: np.ndarray
+    held_pose: np.ndarray
+
+
+@dataclass(frozen=True)
+class SourceAddressBinding:
+    """Exact hash-bound source address scope, not invented source face IDs.
+
+    Hashes bind original packet bytes and manifest authority. Ordered face
+    rows and corners are actor-local; raw vertex/face IDs are not embedded in
+    M.npz and are not fabricated here.
+    """
+    source_vertex_pack_sha256: str
+    material_packet_sha256: str
+    articulation_packet_sha256: str
+    G_packet_sha256: str
+    G_patch_packet_sha256: str
+    motion_packet_sha256: str
+    W32_packet_sha256: str
+    source_scope_sha256: str
+    face_corner_scope_sha256: str
+    pose_scope_sha256: str
+
+    @classmethod
+    def from_verified(cls, actor, rec, weight_rec, source_sha, weight_sha):
+        packet = rec["files"]
+        vertex = rec["vertex_pack_sha256"]
+        m = packet["M.npz"]["sha256"]
+        a = packet["A.npz"]["sha256"]
+        g = packet["G_FLOAT.npz"]["sha256"]
+        patch = packet["G_ADDRESS_PATCH.npz"]["sha256"]
+        motion = packet["LOCAL_MOTION_QUALIFICATION.npz"]["sha256"]
+        w = weight_rec["sha256"]
+        common = dict(actor=actor, vertex=vertex, core_manifest=source_sha)
+        face_scope = _scope_digest("MARS_FACE_CORNER_SCOPE_V1", **common, material=m)
+        pose_scope = _scope_digest("MARS_POSE_SCOPE_V1", **common,
+                                   graph=a, motion=motion)
+        source_scope = _scope_digest("MARS_SOURCE_ADDRESS_SCOPE_V1", **common,
+                                     weight_manifest=weight_sha, material=m,
+                                     graph=a, G=g, G_patch=patch, motion=motion, W32=w)
+        return cls(vertex, m, a, g, patch, motion, w, source_scope,
+                   face_scope, pose_scope)
+
+
 def decode_occurrence_coordinates(cell, offset, bits, escape_row, escape_xyz,
                                   *, material):
     """Decode cell-local offsets, keeping the stored *cell address* unchanged.
@@ -277,8 +408,8 @@ class SourceWeights:
         _require(np.all(np.isfinite(totals) & (np.abs(totals - 1.) <= 2e-6)),
                  "WEIGHT_SIMPLEX")
         w /= np.repeat(totals, count.astype(np.int64))
-        return cls(_readonly(ptr), _readonly(j), _readonly(w),
-                   _readonly(weight.copy()), joint_count)
+        return cls(_immutable_array(ptr), _immutable_array(j), _immutable_array(w),
+                   _immutable_array(weight), joint_count)
 
     def dense(self):
         n = len(self.ptr) - 1
@@ -308,7 +439,7 @@ class SourceWeights:
         return out
 
 
-def _g_links(coords, material_cell, patch_index, patch_cell):
+def _g_address_provenance(coords, material_cell, patch_index, patch_cell):
     _require(_int_array(coords) and coords.ndim == 2 and coords.shape[1] == 4 and
              np.all(coords[:, 0] == 0) and np.all((coords[:, 1:] >= 0) &
                                                 (coords[:, 1:] < 64)), "G_COORDS")
@@ -321,8 +452,20 @@ def _g_links(coords, material_cell, patch_index, patch_cell):
     _require(_int_array(patch_cell) and patch_cell.shape == ids.shape and
              np.all((patch_cell >= 0) & (patch_cell < 64**3)), "G_PATCH_DOMAIN")
     _require(all(int(k) in lookup for k in patch_cell), "G_PATCH_MISSING_TARGET")
+    original = result.copy()
+    patched = np.zeros(len(result), dtype=bool)
+    patched[ids] = True
     result[ids] = [lookup[int(k)] for k in patch_cell]
-    return result
+    exact = (original >= 0) & ~patched
+    missing = result < 0
+    return GAddressProvenance(*map(_immutable_array, (
+        original, result, patch_index, patch_cell, exact, patched, missing)))
+
+
+def _g_links(coords, material_cell, patch_index, patch_cell):
+    """Legacy effective-link helper; provenance is retained by the new loader."""
+    return _g_address_provenance(coords, material_cell, patch_index,
+                                 patch_cell).effective_link.copy()
 
 
 def _face_points(xyz, faces, face_ids, barycentric):
@@ -364,6 +507,13 @@ class MarsSourceCoreV1:
     source_manifest_sha256: str
     weight_manifest_sha256: str
     purpose: str = SOURCE_PURPOSE
+    # Additive defaults preserve the historical dataclass constructor, but
+    # verified loader results always populate these immutable packet views.
+    M_packet: MaterialAddressPacket | None = None
+    A_packet: ArticulationAddressPacket | None = None
+    G_address: GAddressProvenance | None = None
+    local_motion_packet: LocalMotionPacket | None = None
+    source_binding: SourceAddressBinding | None = None
 
     @property
     def anatomical_role_candidate_mask(self):
@@ -374,13 +524,40 @@ class MarsSourceCoreV1:
     def G_link_mask(self):
         return self.G_link >= 0
 
-    def posed_vertices(self, pose_index):
+    def require_source_scope(self, expected_sha256):
+        _require(self.source_binding is not None and _hex(expected_sha256) and
+                 self.source_binding.source_scope_sha256 == expected_sha256,
+                 "SOURCE_SCOPE_BINDING")
+
+    def require_face_corner_scope(self, expected_sha256):
+        _require(self.source_binding is not None and _hex(expected_sha256) and
+                 self.source_binding.face_corner_scope_sha256 == expected_sha256,
+                 "FACE_CORNER_SCOPE_BINDING")
+
+    def require_pose_scope(self, expected_sha256):
+        _require(self.source_binding is not None and _hex(expected_sha256) and
+                 self.source_binding.pose_scope_sha256 == expected_sha256,
+                 "POSE_SCOPE_BINDING")
+
+    def posed_vertices(self, pose_index, *, pose_scope_sha256=None):
+        if pose_scope_sha256 is not None:
+            self.require_pose_scope(pose_scope_sha256)
         _require(isinstance(pose_index, (int, np.integer)) and
                  0 <= pose_index < len(self.pose_ids), "POSE_INDEX")
         return self.W.deform(self.vertices, self.pose_transforms[pose_index])
 
-    def surface_points(self, face_ids, barycentric, *, pose_index=None):
-        """P1 rest or posed query: deform each corner, then interpolate."""
+    def surface_points(self, face_ids, barycentric, *, pose_index=None,
+                       face_corner_scope_sha256=None, pose_scope_sha256=None):
+        """P1 rest or posed query: deform each corner, then interpolate.
+
+        Callers carrying source observation/control addresses may explicitly
+        require their exact face/corner and pose scope. Historical queries
+        without supplied scope keep their existing behavior.
+        """
+        if face_corner_scope_sha256 is not None:
+            self.require_face_corner_scope(face_corner_scope_sha256)
+        if pose_scope_sha256 is not None:
+            self.require_pose_scope(pose_scope_sha256)
         x = self.vertices if pose_index is None else self.posed_vertices(pose_index)
         return _face_points(x, self.faces, face_ids, barycentric)
 
@@ -449,7 +626,9 @@ def load_mars_source_core_v1(core_root, weight_root, actor, *,
     _require(coords.shape == (rec["G_count"], 4) and _float_array(feats) and
              feats.shape == (rec["G_count"], 32), "G_EXTENT")
     patch = read_packet("G_ADDRESS_PATCH.npz", ("index","G_cell"))
-    links = _g_links(coords, m["cell"], patch["index"], patch["G_cell"])
+    g_address = _g_address_provenance(coords, m["cell"], patch["index"],
+                                     patch["G_cell"])
+    links = g_address.effective_link
     weight_rec = wrec["variants"]["W32"]
     w = _npz(_packet(wr, weight_rec["file"], weight_rec), ("count","joint","weight"))
     W = SourceWeights.from_w32(w["count"], w["joint"], w["weight"],
@@ -470,9 +649,23 @@ def load_mars_source_core_v1(core_root, weight_root, actor, *,
     motion = decode_local_motion(l["delta_local"], joints, parent)
     _require(np.max(np.abs(motion[ref] - np.eye(4)[:3])) < 1e-12, "REFERENCE_MOTION")
     return MarsSourceCoreV1(
-        *map(_readonly, (x, faces, joints, parent, node_ids, roles)),
-        W, *map(_readonly, (coords, feats, links, motion, poses)), ref,
-        _readonly(train), _readonly(held), actor, source_manifest_sha256, weight_manifest_sha256
+        *map(_immutable_array, (x, faces, joints, parent, node_ids, roles)),
+        W, _immutable_array(coords), _immutable_array(feats), links,
+        _immutable_array(motion), _immutable_array(poses), ref,
+        _immutable_array(train), _immutable_array(held), actor,
+        source_manifest_sha256, weight_manifest_sha256,
+        M_packet=MaterialAddressPacket(
+            OccurrenceCoordinatePacket.from_verified(m, rec["M_bits"], material=True),
+            _immutable_array(m["faces"])),
+        A_packet=ArticulationAddressPacket(
+            OccurrenceCoordinatePacket.from_verified(a, int(a["bits"]), material=False),
+            *map(_immutable_array, (a["parent"], a["source_node_ids"], a["role"]))),
+        G_address=g_address,
+        local_motion_packet=LocalMotionPacket(*map(_immutable_array, (
+            l["delta_local"], l["reference_index"], l["pose_ids"],
+            l["train_pose"], l["held_pose"]))),
+        source_binding=SourceAddressBinding.from_verified(
+            actor, rec, weight_rec, source_manifest_sha256, weight_manifest_sha256),
     )
 
 

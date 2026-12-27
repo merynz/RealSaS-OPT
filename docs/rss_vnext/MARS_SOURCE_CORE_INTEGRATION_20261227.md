@@ -100,13 +100,92 @@ private source object is introduced into the public repository.
 
 The existing source-use gate remains authoritative for training/evaluation purposes. Source replay opt-in does not grant Factory actor use. Existing native release and decoder gates are unchanged.
 
-This first implementation reads G/M/A/W32, sampled affine replay and optional physical-role candidates. It does not yet implement all typed $\Sigma$ tasks, the source encoder or an attachment policy. Physical layer labels are optional reviewed source evidence. Unavailable source labels are masked rather than encoded as a negative or an `unknown` positive class. Derived chain mass, conditional joint mass, graph paths and category aggregate mass can be computed from their defined inputs rather than duplicated as independent dense supervision. A physical surface role is not a legal removal instruction, and a material/graph label does not establish a directed attachment.
+The PR-A readback implementation reads G/M/A/W32, sampled affine replay and optional physical-role candidates. It does not implement all typed $\Sigma$ tasks or an attachment policy. Physical layer labels are optional reviewed source evidence. Unavailable source labels are masked rather than encoded as a negative or an `unknown` positive class. Derived chain mass, conditional joint mass, graph paths and category aggregate mass can be computed from their defined inputs rather than duplicated as independent dense supervision. A physical surface role is not a legal removal instruction, and a material/graph label does not establish a directed attachment.
+
+### Additive source encoder and bundle materializer (PR-B)
+
+The source-side writer is an opt-in companion to the same source-use owner.
+It does not change the existing reader, V181, Factory admission or default
+Compiler dispatch. The currently supported bundle is a **reviewed, entirely
+skinned V1 source scope**, not a general mixed rigid/skinned scene importer.
+
+* `encode_material_occurrences_v1` encodes ordered material rows and face
+  corners, with a bounded Q8/Q10 chart and exact precision escapes for entire
+  coordinate equivalence classes where collision or triangle distortion
+  threatens the source geometry. Coincident occurrences are never welded.
+* `encode_source_articulation_v1` preserves signed exterior pivots, raw
+  parent rows, node IDs and historical role candidates. An optional Q8/Q10 selection helper requires an independent
+  source-mechanics court; the bundle writer takes explicitly pinned precision
+  choices rather than applying an actor-specific policy. Duplicate pivot classes retain separate row addresses.
+* `encode_source_weights_w32_v1` binds the exact source sparse FP32
+  influences to raw articulation node IDs and ordered material occurrences.
+  There is no K4 cap, synthetic rigid row, silent truncation or normalization
+  of grossly invalid rows.
+* `encode_source_local_deltas_v1`,
+  `encode_source_replay_local_affines_v1`, and
+  `encode_source_skin_matrix_oracle_v1` distinguish authoritative replay
+  deltas, replay-local absolute affines, and the inverse-derived sampled
+  source oracle. Inverse reconstruction rejects a singular posed parent;
+  direct local-delta input can retain finite singular affine states. A
+  sampled affine replay does not establish authored legal DOF or control.
+* `materialize_source_g_linkage_v1` authenticates an externally generated
+  native G packet and receipt, preserving its sparse addresses and channels
+  without re-encoding, rotation or nearest-cell filling. Original material
+  cell addresses are used for exact lookup; any explicitly reviewed source
+  repair is independently pinned and missing links remain masked.
+* `write_source_replay_bundle_v1` validates independently supplied source,
+  vertex, authored-frame/channel, G, and reviewed-link provenance; cross-
+  checks occurrence and pose scope; writes a fresh minimal core + W32
+  bundle; and invokes the existing Factory source reader and corner-first
+  native and P1 sampled replay court before committing the output. The
+  staging directory is discarded on failure, and an existing destination
+  cannot be overwritten. The per-batch input, prepared bytes and actor
+  budgets are bounded; this is not an all-corpus in-memory writer.
+
+```python
+from models.rss_vnext.mars_source_bundle_writer_v1 import (
+    SourceActorBundleInput,
+    SourceActorBundlePins,
+    write_source_replay_bundle_v1,
+)
+
+# Construct each SourceActorBundleInput from independently checked source
+# artifact bytes and corresponding SourceActorBundlePins. Do not calculate
+# the trust pins from unverified bytes to make validation pass.
+receipt = write_source_replay_bundle_v1(
+    verified_inputs, new_private_destination,
+    source_purpose="SOURCE_REPLAY_ONLY",
+)
+source = read_mars_factory_source_v1(
+    receipt.source_root, receipt.weight_root, actor,
+    source_manifest_sha256=receipt.source_manifest_sha256,
+    weight_manifest_sha256=receipt.weight_manifest_sha256,
+    source_purpose="SOURCE_REPLAY_ONLY",
+)
+```
+
+The resulting bundle intentionally excludes the historical compact R chart,
+fitted private parameters, and raw full-asset or sampled global-pose truth
+files. A new minimal manifest establishes a new source binding even when
+individual wire packets are byte-identical to historical files. External
+face/corner, pose and source evidence must be independently rebound to the
+new manifest; old scope tokens are **not** automatically migrated or accepted.
+No training, teacher, production, visual or legal-control admission is
+granted by the generated verification receipt.
+
+Synthetic public tests exercise packet round trips, coincident occurrences,
+signed exterior pivots, source ID permutations, arbitrary positive sparse
+support, affine scale/shear, singular motion handling, exact G linkage,
+malformed source provenance, storage bounds, no-overwrite and staging
+rollback. The independent private source court remains external; no actor
+bytes, private source pins, motion observations or fitted parameters are
+published.
 
 ## Next integration gates
 
-1. Source readback API and tests (this change). Keep the historical source material and reference decoder immutable. The source encoder/materializer is a separate next implementation unit: preserve the verified geometry-distortion and occurrence-collision escape selection rather than inventing an unqualified replacement.
+1. Source readback and additive source encoder/materializer (PR-A/PR-B). Keep the historical source material and reference decoder immutable. The minimal V1 skin-scoped bundle implements the qualified geometry-distortion and occurrence-collision escape rules. Mixed/rigid source scopes, compact R encoding, and complete typed semantic evidence are separate open gates.
 2. Factory consumer migration: versioned coordinate and camera convention, four cardinal source cameras with up to six valid depth-hit layers as the current candidate, sparse masks/ambiguity, source-indexed rendering and actual supervision/rights/split gates. Depth peeling encodes per-ray geometry rank, not semantic layers or actual observations of hidden surface in an input image.
 3. Native vs generated geometry/material-address transport and image-conditioned learning. Compare source-only controls separately from generated candidates, source-free inference, and held-actor mechanics. Choose producer family by measured learning and noise tolerance, not by reference architecture alone.
 4. V181 consumer adaptation and actual editable puppet/retarget quality; only then switch the existing owner and retire superseded paths. Do not promote an implementation or passing source CI as evidence of a trained model.
 
-The implementation is intentionally source-only and readback-only. A source file loader is not a full source encoder, and this change does not materialize new actor packets. Scientific evidence can be kept external and independently verified without publishing actor bytes or private weights.
+The implementation is intentionally source-only and opt-in. New V1 skin-scoped bundles can be materialized from externally verified source evidence; this is not an image-conditioned latent producer, a compact R encoder, a general semantic or mixed-scene materializer, or a production handoff. Scientific evidence can be kept external and independently verified without publishing actor bytes or private weights.

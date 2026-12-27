@@ -1,6 +1,6 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "mars-source-encoder-materializer-pr-b-20261228",
-  "purpose": "MARS additive V1 skin-scoped source encoder/materializer; exact-head full CPU court; no training or product admission",
+  "request_id": "mars-typed-source-compact-relation-semantic-pr-cde-20261228",
+  "purpose": "MARS additive source-only typed operators, optional compact relation chart, semantic evidence readback; exact-head full CPU court; no training or product admission",
   "admission_granted": false
 }

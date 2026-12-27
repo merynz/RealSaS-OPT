@@ -1,7 +1,7 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "rss-vnext-pr779-v134-final-native-integration-20261216",
-  "pr_number": 779,
-  "purpose": "Final native owner integration source merge; request all 26 exact-head checks, no training or product admission",
+  "request_id": "mars-source-readback-pr783-20261227",
+  "pr_number": 783,
+  "purpose": "MARS source readback integration; request exact-head full CPU court; no training or product admission",
   "admission_granted": false
 }

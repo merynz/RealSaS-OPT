@@ -1,0 +1,59 @@
+# MARS source-core integration (2026-12-27)
+
+## Scope and ownership
+
+**Material-Addressed Rig Space (MARS)** introduces an explicit source representation in the existing RSS.vNext implementation line. This first source-only integration is a versioned readback contract, not a trained image-conditioned producer or a product dispatch cutover. V181 remains the frozen native reference and its trained expert inputs, checkpoint pins and default paths remain unchanged.
+
+A source representation can carry valid puppet mechanics without establishing that its distribution is learnable from a single image. These are separate gates. The source readout enters the existing Factory source-use owner via an explicitly requested source replay. It does not grant teacher admission, change an actor's split, authorize optimization, or create a ProductRevision. No second active Compiler runtime is introduced.
+
+## Representation
+
+Let $H_{\mathrm{MARS}}=(G,M,A,R;\Sigma)$.
+
+- $G$: a native sparse shape latent, retaining its own lattice and feature orientation. A G cell does not identify a material occurrence; absent support is a mask, not a fabricated nearest cell. Source-only exact address repairs are separately recorded, not available to a generated actor.
+- $M$: the indexed material surface. Vertex rows are actor-local material occurrences, including coincident coordinates with different rows. Ordered triangle-corner addresses define its barycentric domain. Coordinate compression must preserve row incidence, signed frame and declared precision escapes.
+- $A$: the actor-local articulation graph, raw parent pointers, source node correspondence and reference pivots. Do not assume a fixed humanoid joint count or collapse auxiliary/helper nodes.
+- $R$: material-to-joint influence and observed affine-motion replay. The exact sparse normalized source W32 authority is separate from a compact learned or fitted continuous chart. Do not require K=4, truncate dense support, or claim that every arbitrary dense simplex distribution can be recovered from a compact chart.
+- $\Sigma$: typed semantic evidence. Anatomical anchor, morphology, physical surface role, editable instance or attachment/control information have distinct domains; derived aggregate quantities are not additional independent source labels.
+
+For a source-normalized weight row $W(m,j) \geq 0, \sum_j W(m,j)=1$, the material surface point at face $f$, barycentric coordinates $\lambda$, and source pose $t$ is
+
+$$
+P_t(f,\lambda)=\sum_{k=1}^{3}\lambda_k\left[\sum_j W(f_k,j)T_j(t)\bar{x}_{f_k}\right].
+$$
+
+This is corner-first skinning. Interpolating the geometry and weight vector independently, then multiplying them, is not generally equivalent. A local replay reference $H_j=[I,p_j]$ is not a claim about authored joint frame, allowable motion, physics or legal DOF. Full observed affine deltas retain scale and shear.
+
+## Source readback and public boundary
+
+The public repository contains only the implementation, schema and synthetic tests. A caller supplies source artifacts and externally verified manifest SHA-256 pins; actor assets, fitted chart parameters, source packets, private checkpoints and source motion/camera observations are not bundled with this code. Byte equality authenticates the caller's pinned artifact, not dataset rights, scientific quality or legal product readiness.
+
+An explicit caller can use the existing source-use module:
+
+```python
+from models.rss_vnext.native_factory_source_use_v8 import read_mars_factory_source_v1
+
+source = read_mars_factory_source_v1(
+    core_root, weight_root, actor,
+    source_manifest_sha256=verified_core_manifest_sha256,
+    weight_manifest_sha256=verified_weight_manifest_sha256,
+    source_purpose="SOURCE_REPLAY_ONLY",
+)
+vertices = source.posed_vertices(pose_index)
+points = source.surface_points(face_rows, barycentric, pose_index=pose_index)
+```
+
+The two manifest digests are trust roots supplied by the caller, not generated from unverified bytes during loading. The legacy compact R chart and its fitted parameters are not loaded. The W32 authority is independently bound to the exact stored M/A packets. Stored M cells are authoritative addresses even if an offset rounds onto an adjacent boundary. G features remain in their native orientation and the explicit source link mask distinguishes missing support. M vertex/face rows are actor-local ordered addresses, not invented global IDs; the raw source vertex inventory is bound by its digest. Historical graph role candidates and optional reviewed surface-role candidates are not verified complete semantic labels.
+
+The existing source-use gate remains authoritative for training/evaluation purposes. Source replay opt-in does not grant Factory actor use. Existing native release and decoder gates are unchanged.
+
+This first implementation reads G/M/A/W32, sampled affine replay and optional physical-role candidates. It does not yet implement all typed $\Sigma$ tasks, the source encoder or an attachment policy. Physical layer labels are optional reviewed source evidence. Unavailable source labels are masked rather than encoded as a negative or an `unknown` positive class. Derived chain mass, conditional joint mass, graph paths and category aggregate mass can be computed from their defined inputs rather than duplicated as independent dense supervision. A physical surface role is not a legal removal instruction, and a material/graph label does not establish a directed attachment.
+
+## Next integration gates
+
+1. Source readback API and tests (this change). Keep the historical source material and reference decoder immutable. The source encoder/materializer is a separate next implementation unit: preserve the verified geometry-distortion and occurrence-collision escape selection rather than inventing an unqualified replacement.
+2. Factory consumer migration: versioned coordinate and camera convention, four cardinal source cameras with up to six valid depth-hit layers as the current candidate, sparse masks/ambiguity, source-indexed rendering and actual supervision/rights/split gates. Depth peeling encodes per-ray geometry rank, not semantic layers or actual observations of hidden surface in an input image.
+3. Native vs generated geometry/material-address transport and image-conditioned learning. Compare source-only controls separately from generated candidates, source-free inference, and held-actor mechanics. Choose producer family by measured learning and noise tolerance, not by reference architecture alone.
+4. V181 consumer adaptation and actual editable puppet/retarget quality; only then switch the existing owner and retire superseded paths. Do not promote an implementation or passing source CI as evidence of a trained model.
+
+The implementation is intentionally source-only and readback-only. A source file loader is not a full source encoder, and this change does not materialize new actor packets. Scientific evidence can be kept external and independently verified without publishing actor bytes or private weights.

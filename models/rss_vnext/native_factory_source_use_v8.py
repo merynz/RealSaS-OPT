@@ -49,3 +49,21 @@ def require_raw_factory_actor_use_v8(identity,*,candidate_sha256,registry,evalua
         raise ValueError("FACTORY_ACTOR_USE_EXTERNAL_REVIEW_HOLD")
     if not evaluation and use!="TRAINING":
         raise ValueError("FACTORY_NATIVE_EVALUATION_ONLY_SOURCE")
+
+
+def read_mars_factory_source_v1(core_root, weight_root, actor, *,
+                                source_manifest_sha256, weight_manifest_sha256,
+                                source_purpose):
+    """Explicit source-replay opt-in; does not grant Factory actor use.
+
+    This entry point is independent of existing TRAIN/VAL receipt gates. It
+    never constructs a qualified native teacher or changes any active model
+    path. The caller must supply the verified external trust roots.
+    """
+    from .mars_source_core_v1 import load_mars_source_core_v1
+    return load_mars_source_core_v1(
+        core_root, weight_root, actor,
+        source_manifest_sha256=source_manifest_sha256,
+        weight_manifest_sha256=weight_manifest_sha256,
+        purpose=source_purpose,
+    )

@@ -1,7 +1,6 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "mars-source-readback-pr783-20261227",
-  "pr_number": 783,
-  "purpose": "MARS source readback integration; request exact-head full CPU court; no training or product admission",
+  "request_id": "mars-source-address-readback-pr-a-20261228",
+  "purpose": "MARS additive immutable source address ABI; exact-head full CPU court; no training or product admission",
   "admission_granted": false
 }

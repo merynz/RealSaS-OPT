@@ -282,3 +282,158 @@ def test_manifest_duplicate_and_nonfinite(tmp_path):
         p.write_text(data)
         with pytest.raises(ValueError,match=match):
             _manifest(tmp_path,digest(p))
+
+
+def _repin_synthetic(packet, changed_packet, **on_disk_arrays):
+    """Produce a new externally trusted synthetic packet; not an in-place repair."""
+    core, authority, actor, _, _, ep = packet
+    path = core / "actors" / actor / changed_packet
+    with np.load(path, allow_pickle=False) as old:
+        arrays = {k: old[k] for k in old.files}
+    arrays.update(on_disk_arrays)
+    np.savez(path, **arrays)
+    cm = json.loads((core/"MANIFEST.json").read_text())
+    cm["actors"][actor]["files"][changed_packet] = record(path)
+    cp = save_json(core/"MANIFEST.json", cm)
+    wm = json.loads((authority/"MANIFEST.json").read_text())
+    wm["core_manifest_sha256"] = cp
+    if changed_packet in wm["actors"][actor]["core_binding"]:
+        wm["actors"][actor]["core_binding"][changed_packet] = digest(path)
+    wp = save_json(authority/"MANIFEST.json", wm)
+    return core, authority, actor, cp, wp, ep
+
+
+def test_authoritative_packets_and_exclusive_G_provenance(packet):
+    d = load(packet)
+    m, a, g, local = d.M_packet, d.A_packet, d.G_address, d.local_motion_packet
+    assert m.coordinates.material and not a.coordinates.material
+    assert m.coordinates.bits == 8 and a.coordinates.bits == 10
+    np.testing.assert_array_equal(m.coordinates.decode(), d.vertices)
+    np.testing.assert_array_equal(a.coordinates.decode(), d.joints)
+    # Stored upper edge cell 33 must NOT be replaced by floor(decoded XYZ)=34.
+    assert m.coordinates.cell[2,0] == 33 and m.coordinates.offset[2,0] == 255
+    assert int(np.floor((d.vertices[2,0]+.5)*64)) == 34
+    assert m.coordinates.cell.dtype == np.uint8
+    assert m.coordinates.escape_row.dtype == np.uint32
+    np.testing.assert_array_equal(m.coordinates.escape_row,[3])
+    np.testing.assert_array_equal(m.coordinates.escape_xyz,[[0,np.float32(.02),0]])
+    np.testing.assert_array_equal(m.faces, d.faces)
+    assert m.faces.dtype == np.uint16
+    # Coincident material occurrences retain different authoritative W, not welded.
+    np.testing.assert_array_equal(m.coordinates.cell[0],m.coordinates.cell[1])
+    np.testing.assert_array_equal(d.vertices[0],d.vertices[1])
+    assert not np.array_equal(d.W.dense()[0],d.W.dense()[1])
+    np.testing.assert_array_equal(a.coordinates.cell[[2,4],0],[-2,64])
+    np.testing.assert_array_equal(a.parent,[2,-1,-1,2,0,3])
+    np.testing.assert_array_equal(a.source_node_ids,[9,4,22,7,16,12])
+    assert a.parent.dtype == np.int32
+    np.testing.assert_array_equal(g.original_link,[0,0,1,-1])
+    np.testing.assert_array_equal(g.effective_link,d.G_link)
+    np.testing.assert_array_equal(g.patch_index,[2])
+    np.testing.assert_array_equal(g.patch_cell,[32*4096+32*64+32])
+    np.testing.assert_array_equal(g.exact_mask,[True,True,False,False])
+    np.testing.assert_array_equal(g.patch_mask,[False,False,True,False])
+    np.testing.assert_array_equal(g.missing_mask,[False,False,False,True])
+    assert np.all(g.exact_mask.astype(int)+g.patch_mask+g.missing_mask == 1)
+    np.testing.assert_array_equal(local.delta_local.dtype,np.float32)
+    np.testing.assert_array_equal(local.pose_ids,d.pose_ids)
+    np.testing.assert_array_equal(local.train_pose,d.train_pose)
+    np.testing.assert_array_equal(local.held_pose,d.held_pose)
+    assert local.reference_index.shape == ()
+    np.testing.assert_array_equal(decode_local_motion(local.delta_local, d.joints,
+                                                       d.parent),d.pose_transforms)
+    # Both legacy exposed arrays and new authority views cannot be un-frozen.
+    for arr in (m.coordinates.cell,m.coordinates.offset,m.coordinates.escape_row,
+                m.coordinates.escape_xyz,m.faces,a.coordinates.cell,
+                a.coordinates.offset,a.coordinates.escape_row,a.coordinates.escape_xyz,
+                a.parent,a.source_node_ids,a.role_candidate,g.original_link,
+                g.effective_link,g.patch_index,g.patch_cell,g.exact_mask,g.patch_mask,
+                g.missing_mask,local.delta_local,local.reference_index,local.pose_ids,
+                local.train_pose,local.held_pose,d.vertices,d.faces,d.joints,d.parent,
+                d.source_node_ids,d.G_coords,d.G_features,d.G_link,d.pose_transforms,
+                d.W.ptr,d.W.joint,d.W.weight,d.W.raw_weight):
+        assert not arr.flags.writeable
+        with pytest.raises(ValueError):
+            arr.setflags(write=True)
+
+
+def test_source_binding_and_wrong_face_pose_scope(packet):
+    d = load(packet)
+    b = d.source_binding
+    core,authority,actor,cp,wp,_ = packet
+    folder = core/"actors"/actor
+    assert b.source_vertex_pack_sha256 == "0"*64
+    assert b.material_packet_sha256 == digest(folder/"M.npz")
+    assert b.articulation_packet_sha256 == digest(folder/"A.npz")
+    assert b.G_packet_sha256 == digest(folder/"G_FLOAT.npz")
+    assert b.G_patch_packet_sha256 == digest(folder/"G_ADDRESS_PATCH.npz")
+    assert b.motion_packet_sha256 == digest(folder/"LOCAL_MOTION_QUALIFICATION.npz")
+    assert b.W32_packet_sha256 == digest(authority/"actors/synthetic_W32.npz")
+    assert b == load(packet).source_binding
+    d.require_source_scope(b.source_scope_sha256)
+    f=np.array([0,1]); q=np.array([[.2,.3,.5],[.1,.6,.3]])
+    np.testing.assert_array_equal(
+        d.surface_points(f,q,pose_index=1,face_corner_scope_sha256=b.face_corner_scope_sha256,
+                         pose_scope_sha256=b.pose_scope_sha256),
+        d.surface_points(f,q,pose_index=1))
+    np.testing.assert_array_equal(d.posed_vertices(1,pose_scope_sha256=b.pose_scope_sha256),
+                                  d.posed_vertices(1))
+    with pytest.raises(ValueError,match="SOURCE_SCOPE_BINDING"):
+        d.require_source_scope("1"*64)
+    with pytest.raises(ValueError,match="FACE_CORNER_SCOPE_BINDING"):
+        d.surface_points(f,q,face_corner_scope_sha256="1"*64)
+    with pytest.raises(ValueError,match="POSE_SCOPE_BINDING"):
+        d.posed_vertices(1,pose_scope_sha256="1"*64)
+    # A separately trusted reordered face packet must not accept old face/corner
+    # addresses, even though material occurrence XYZ and W are unchanged.
+    packet2=_repin_synthetic(packet,"M.npz",faces=d.M_packet.faces[::-1])
+    d2=load(packet2)
+    np.testing.assert_array_equal(d2.vertices,d.vertices)
+    assert d2.source_binding.face_corner_scope_sha256 != b.face_corner_scope_sha256
+    with pytest.raises(ValueError,match="FACE_CORNER_SCOPE_BINDING"):
+        d2.surface_points(f,q,face_corner_scope_sha256=b.face_corner_scope_sha256)
+    # New pose-ID scope is distinguishable even when numerical transforms match.
+    packet3=_repin_synthetic(packet2,"LOCAL_MOTION_QUALIFICATION.npz",
+                             pose_ids=np.array(["reference","new_pose_id"]))
+    d3=load(packet3)
+    np.testing.assert_array_equal(d3.pose_transforms,d2.pose_transforms)
+    assert d3.source_binding.pose_scope_sha256 != d2.source_binding.pose_scope_sha256
+    with pytest.raises(ValueError,match="POSE_SCOPE_BINDING"):
+        d3.surface_points(f,q,pose_index=1,
+                          pose_scope_sha256=d2.source_binding.pose_scope_sha256)
+
+
+def test_singular_parent_preserves_unrecoverable_raw_local_motion(packet):
+    d=load(packet)
+    delta=d.local_motion_packet.delta_local.copy()
+    # A finite singular parent collapses descendants along every local axis.
+    # Its child's translation therefore cannot be recovered from global skin.
+    delta[1,2,:,:3]=0.
+    packet2=_repin_synthetic(packet,"LOCAL_MOTION_QUALIFICATION.npz",delta_local=delta)
+    d2=load(packet2)
+    delta2=delta.copy();delta2[1,0,:,3]=[.3,.4,.5]
+    packet3=_repin_synthetic(packet2,"LOCAL_MOTION_QUALIFICATION.npz",delta_local=delta2)
+    d3=load(packet3)
+    np.testing.assert_array_equal(d2.pose_transforms,d3.pose_transforms)
+    np.testing.assert_array_equal(d2.posed_vertices(1),d3.posed_vertices(1))
+    np.testing.assert_array_equal(d2.local_motion_packet.delta_local,delta)
+    np.testing.assert_array_equal(d3.local_motion_packet.delta_local,delta2)
+    assert not np.array_equal(d2.local_motion_packet.delta_local,d3.local_motion_packet.delta_local)
+    assert d2.source_binding.pose_scope_sha256 != d3.source_binding.pose_scope_sha256
+
+
+def test_explicit_G_patch_validation_entrypoint(packet):
+    d=load(packet)
+    # Exact G cell can be overwritten by an explicitly pinned patch, but
+    # duplicate patch index and missing G target fail closed.
+    assert d.G_address.original_link[2] == 1 and d.G_address.effective_link[2] == 0
+    packet2=_repin_synthetic(packet,"G_ADDRESS_PATCH.npz",
+                             index=np.array([2,2],np.uint32),
+                             G_cell=np.array([133152,133152],np.int32))
+    with pytest.raises(ValueError,match="DUPLICATE_INDEX"):
+        load(packet2)
+    packet3=_repin_synthetic(packet2,"G_ADDRESS_PATCH.npz",
+                             index=np.array([2],np.uint32),
+                             G_cell=np.array([0],np.int32))
+    with pytest.raises(ValueError,match="G_PATCH_MISSING_TARGET"):
+        load(packet3)

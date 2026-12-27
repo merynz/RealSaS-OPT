@@ -67,3 +67,11 @@ def read_mars_factory_source_v1(core_root, weight_root, actor, *,
         weight_manifest_sha256=weight_manifest_sha256,
         purpose=source_purpose,
     )
+
+
+def read_mars_typed_factory_source_v1(root, actor, *, source_manifest_sha256, source_purpose):
+    """Explicit typed source replay only; no automatic V1 or training fallback."""
+    from .mars_typed_source_operator_v1 import load_mars_typed_source_v1
+    return load_mars_typed_source_v1(root, actor,
+                                    source_manifest_sha256=source_manifest_sha256,
+                                    purpose=source_purpose)

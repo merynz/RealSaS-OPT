@@ -181,11 +181,63 @@ rollback. The independent private source court remains external; no actor
 bytes, private source pins, motion observations or fitted parameters are
 published.
 
+## Additive typed source, compact R and semantic readbacks (PR-C/D/E)
+
+Three separately qualified source-only components share the existing source
+contract without activating a second compiler runtime. They do not turn
+passing source replay into learned, Factory, legal-control or product admission.
+
+- [Typed source operator V1](../MARS_TYPED_SOURCE_OPERATOR_V1.md): an explicit
+  Factory source-use entry for retained legacy typed skin, rigid native,
+  skin-host, graph-host and morph-before-operator source packets. Exact raw
+  address scopes and independent coordinate-frame scopes prevent silent
+  rebindings. A validated historical replay is not a canonical MARS frame;
+  missing frame authority remains held, and static host replay is not an
+  authored attachment policy. General mixed-scene compressed M/G encoding
+  and source materialization remain open.
+- [Optional compact relation chart V1](../MARS_RELATION_CHART_V1.md): a
+  graph-conditioned 63+1 continuous amplitude chart, historical precision
+  packet reader and explicit same-graph transport. Fitted chart parameters
+  are caller-pinned private data. The readout is approximate; even a passed
+  finite sampled motion court does not establish globally injective W
+  recovery or arbitrary-motion equivalence. Exact W32 remains independent and
+  immutable. No automatic precision-escape or adaptive dense fallback writer
+  is included.
+- [Sparse typed semantic source readback V1](../mars_semantic_source_v1.md):
+  independently pinned anatomical role pointers, joint morphology, physical
+  SLR face roles, optional PART and function evidence. Candidate and verified
+  masks remain distinct; an absent source label is not a negative category.
+  Surface appearance, editable instances/removal, attachment and legal
+  controls are not inferred from a categorical label or skin W. Derived mass
+  is not duplicated as a source teacher.
+
+These are explicit opt-in readbacks and source codec operations. No code
+is wired into active IRIS, product dispatch, V181 expert weights or default
+training. Scientific verification artifacts and caller-owned review
+provenance stay outside the public repository. Each new source coordinate,
+face, graph or manifest scope requires its own compatible pinned evidence.
+
 ## Next integration gates
 
-1. Source readback and additive source encoder/materializer (PR-A/PR-B). Keep the historical source material and reference decoder immutable. The minimal V1 skin-scoped bundle implements the qualified geometry-distortion and occurrence-collision escape rules. Mixed/rigid source scopes, compact R encoding, and complete typed semantic evidence are separate open gates.
-2. Factory consumer migration: versioned coordinate and camera convention, four cardinal source cameras with up to six valid depth-hit layers as the current candidate, sparse masks/ambiguity, source-indexed rendering and actual supervision/rights/split gates. Depth peeling encodes per-ray geometry rank, not semantic layers or actual observations of hidden surface in an input image.
-3. Native vs generated geometry/material-address transport and image-conditioned learning. Compare source-only controls separately from generated candidates, source-free inference, and held-actor mechanics. Choose producer family by measured learning and noise tolerance, not by reference architecture alone.
-4. V181 consumer adaptation and actual editable puppet/retarget quality; only then switch the existing owner and retire superseded paths. Do not promote an implementation or passing source CI as evidence of a trained model.
+1. Source readback and additive source encoder/materializer (PR-A/PR-B), plus
+   typed source, compact R and semantic readbacks (PR-C/D/E). The minimal
+   source writer is still the reviewed all-skinned V1 scope. Mixed-scene
+   materialization, source-frame/camera view and coordinate requalification,
+   compact-R new precision packet writing where independently qualified,
+   and remaining typed semantic/attachment/control fields are separate open gates.
+2. Factory consumer migration: versioned coordinate and camera convention,
+   four cardinal source cameras with up to six valid depth-hit layers as the
+   current candidate, sparse masks/ambiguity, source-indexed rendering and
+   actual supervision/rights/split gates. Depth peeling is geometric per-ray
+   rank, not semantic layers or observations of hidden surfaces from input.
+3. Native vs generated geometry/material-address transport and image-conditioned
+   learning. Compare source-only controls separately from generated candidates,
+   source-free inference, and held-actor mechanics. Choose producer family by
+   measured learning and noise tolerance, not by reference architecture alone.
+4. V181 consumer adaptation and actual editable puppet/retarget quality; only
+   then switch the existing owner and retire superseded paths. Do not promote
+   source implementation or passing source CI as a trained model.
 
-The implementation is intentionally source-only and opt-in. New V1 skin-scoped bundles can be materialized from externally verified source evidence; this is not an image-conditioned latent producer, a compact R encoder, a general semantic or mixed-scene materializer, or a production handoff. Scientific evidence can be kept external and independently verified without publishing actor bytes or private weights.
+The implementation remains source-only and opt-in. Nothing here establishes
+an image-conditioned MARS producer, a general mixed-scene materializer, full
+editable/attachment/control authority or production handoff.

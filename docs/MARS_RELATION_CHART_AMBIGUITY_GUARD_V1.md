@@ -1,58 +1,71 @@
-# Optional strict exact-atom collision guard for relation-chart transport
+# Optional strict exact-descriptor/atom collision guard for relation-chart transport
 
 The existing optional MARS relation chart has code
-`z = (u.T @ B - center, (sum(u) - h_mean) / h_scale)`,
-where `u_j = sqrt(w_j)`.
-If two ordered graph occurrences have numerically identical atom rows
-(B_i=B_j), swapping their amplitudes preserves both terms exactly in
-the mathematical chart. This is not permission to merge the occurrences.
-Their actual joint motions and source weights may differ, even if their
-role-free geometric descriptors coincide. In particular, transporting an
-approximate readout from an equal-atom graph to one in which the rows
-become distinct can silently transport the wrong carrier.
+z = (u.T @ B - center, (sum(u) - h_mean) / h_scale), where u_j = sqrt(w_j).
+If two ordered graph occurrences have numerically identical atom rows,
+swapping their amplitudes preserves both terms exactly in the mathematical
+chart. Exactly equal effective descriptors (the finite role-free graph
+features after the pinned fit standardization and clipping, *before* any
+RFF or projection matrix arithmetic) likewise define identical mathematical
+atoms. However vectorized BLAS/RFF/projection kernels can round identical
+descriptor rows to different representable floating-point atom values.
+Exact descriptor equality is therefore checked independently of projected
+atom equality. Distinct raw graph descriptor rows may become exactly equal
+after clipping; this is an exact collision of the effective function, not
+a distance tolerance. Distinct projected atom rows whose effective
+descriptors are also distinct are not merged, even one ULP apart.
 
-This addition preserves the existing default approximate codec and
-transport, V181, source graph occurrence order, and external exact W32
-authority. It provides two opt-in interfaces:
+Equal descriptors or projected atoms do not authorize merging occurrences.
+Actual joint motions and source weights may differ. Transporting an
+approximate readout from such a graph into one where those rows become
+distinct can silently transport the wrong carrier.
 
-- `relation_atom_collision_diagnostics_v1(B,W)`: exact numerical atom
-  equality classes, active classes/weight-row counts, per-class and overall
-  summed collision mass and maximum per-row collision mass. The supplied W
-  may be source-authoritative or approximate, but the diagnostic itself
-  grants no authority. Class indices are local row addresses; no actor
-  IDs or private parameters exist in this API.
-- `transport_relation_chart_v1(...,strict_ambiguity=True)`: fail with
-  `RelationTransportAmbiguityHold` (a ValueError) if an exact duplicate
-  class has positive assigned mass in the decoded source W, in the
-  reindexed destination W before encoding, or in the destination decode
-  after optional FP16 quantization. The exception carries `stage` and
-  `diagnostics`. It makes no repaired output. A passing strict invocation
-  adds the three checked diagnostics to the ordinary result and continues
-  to label it approximate/non-authoritative. Omitting the switch leaves
-  the old approximate return keys and numerical behavior unchanged.
+This guard preserves the existing default approximate codec and transport,
+its projected atom bytes, V181, source graph occurrence order, and external
+exact W32 authority. It provides two opt-in interfaces:
 
-## Precision and scope
+- relation_atom_collision_diagnostics_v1(B,W): unchanged B-only exact
+  numerical projected atom equality classes and active class/weight-row
+  counts, per-class and overall collision mass. It cannot detect exact
+  preprojection descriptor equality when final rounded atom rows differ.
+  Supplied W and local graph row addresses grant no source authority.
+- transport_relation_chart_v1(...,strict_ambiguity=True): refuse active
+  classes in decoded source W, destination reindexed W before encoding, or
+  destination readout after optional FP16. The class is the conservative
+  transitive union of exact effective descriptor equality and exact
+  projected atom equality. RelationTransportAmbiguityHold (ValueError)
+  carries stage and diagnostics, including exact_effective_descriptor_groups
+  and exact_projected_atom_groups within each merged collision class.
+  It makes no repaired output and does not rewrite descriptor/atom/chart
+  values. Passing invocation adds ambiguity_diagnostics with the three
+  checked stages and remains approximate/non-authoritative. Omitting the
+  switch leaves old approximate return keys and numerical behavior unchanged.
 
-Equality is exact componentwise numerical equality after the existing
-finite float64 atom conversion; signed zero equals zero, but a different
-representable component is not equal. No epsilon, approximate clustering,
-or nearest-neighbor ties are introduced. Active means any strictly
-positive W component within a class. Even if NNLS roundoff creates tiny
-positive leakage, the strict mode holds instead of selecting an arbitrary
-detection tolerance. Thus a class inactive in actual authored source W can
-trigger HOLD after approximate readout. This conservative audit is not a
-new default source admission gate. The current approximate decoded W is not the source
-authority: zero mass in it does not certify inactivity in a true unknown
-preimage. This guard is intentionally narrower than an injectivity proof.
-Near collisions and general nullspaces, including unrestricted J>64,
-remain outside its guarantee. It never makes an exact-weight authority
-claim. Callers requiring authored motion must retain or use the separate
-exact source W32 scope; missing source identity is a HOLD, not a guessed
-carrier.
+## Scope and precision
+Equality is exact componentwise numerical equality, signed zero equal to
+zero; no epsilon, proximity clustering, or nearest-neighbor ties.
+The raw graph descriptor E is the existing representation;
+the effective descriptor is D=clip((E-edge_mean)/edge_std,-6,6). Exact
+D equality is checked before any matrix projection and does not depend on
+whether vectorized projection rounds the same row identically.
+This is not a complete graph automorphism test, universal mathematical
+injectivity proof or near-collision clamp. Transitive union is conservative:
+the recorded groups distinguish which exact equality justified merging a
+diagnostic class, not a claim every final finite projected atom is identical.
 
-Synthetic tests demonstrate coincident sibling atoms with equal chart
-codes under a support swap, different prescribed motion, source splitting,
-destination collapse, exact-zero vs positive-subnormal handling,
-simulated destination leakage independent of NNLS platform, and unchanged
-nondiagnostic behavior/permutation. No private source asset, fitted
-parameter or actor ID is used in the tests.
+Active means any strictly positive W component within a class, including
+positive subnormal leakage from approximate NNLS. A class inactive in
+actual authored W can trigger HOLD, and zero decoded mass doesn't certify
+true class inactivity. No default source admission change. Near collisions
+and general nullspaces (including unrestricted J>64) remain outside the
+guarantee. Missing exact source identity is HOLD, not a guessed carrier.
+
+Synthetic tests demonstrate exact same-descriptor sibling support swaps
+with an exact shared mathematical atom, different prescribed motion,
+source splitting, destination collapse, deliberate one-ULP final projection
+row differences at each strict guard stage, clipped exact descriptor
+aliasing, distinct-descriptor exact projected atom collisions, transitive
+class union, and no tolerance-driven merge of distinct one-ULP atom rows.
+Exact-zero versus positive-subnormal leakage tested independently of platform
+NNLS, plus nonmutating atom bytes, unchanged default behavior and permutation.
+No private source data or fitted parameters are included.

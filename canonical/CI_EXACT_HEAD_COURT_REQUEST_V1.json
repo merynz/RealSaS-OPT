@@ -1,6 +1,6 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "mars-bind-moment-consumers-20261228",
-  "purpose": "MARS additive source-only corrected coordinate and directed-response consumers; explicit moment, pose and frame scopes and corner-first transport; exact-head full CPU court; no V181/default changes, legal control, teacher, training or product admission",
+  "request_id": "mars-declared-motion-scope-20261228",
+  "purpose": "Additive strict opt-in MARS declared motion scope; input coverage, configured active control graph, existing measured rigid DOF and constraint courts; exact-head full CPU court; no V181/default worker changes, source legal authority or product admission",
   "admission_granted": false
 }

@@ -217,12 +217,42 @@ training. Scientific verification artifacts and caller-owned review
 provenance stay outside the public repository. Each new source coordinate,
 face, graph or manifest scope requires its own compatible pinned evidence.
 
+## Coordinate-only source view and camera primitive (PR-C2a)
+
+[Source frame V1](../MARS_SOURCE_FRAME_V1.md) is an explicit positive proper
+similarity view of an already validated source owner. It binds the raw
+material/graph/pose scope and its exact base coordinate frame to an independent
+witness and a fresh coordinate-query token. The native source remains immutable.
+Point/vector/normal and affine transport, orthographic camera basis/extent,
+metric depth, and explicit camera correspondences are tested independently.
+The source local replay chart uses linear-only affine conjugation; raw
+historical authored TRS and inverse-bind data are not rewritten. A coordinate
+view neither re-floors stored material addresses nor rotates native sparse G
+feature channels, and it cannot materialize a new canonical source packet.
+A later Factory source rebind must independently validate source camera,
+owner/depth/ray scope, native G encoding/linkage and applicable field evidence.
+A mathematically valid proper rotation does not determine the semantically
+correct front or grant training, visual, canonical or product admission.
+
+## Optional full-amplitude row readout
+
+[Full-amplitude row carrier V1](../MARS_AMPLITUDE_ROWS_V1.md) accepts only
+explicit caller-supplied nonnegative graph-local amplitudes on declared
+material occurrence rows. It checks the ordered material/graph scope and
+compact base numerical digest, then square-normalizes only the listed
+rows. It never selects escape rows, accesses W32, or establishes source
+truth for predicted rows. The clean continuous R64 teacher can be built from
+verified W32 and qualified A separately; historical storage quantization is
+not a teacher for learned escapes. The optional dense carrier addresses the
+known possibility of dense chart collisions, not a default parallel output.
+Its use by a future producer requires its own qualified evidence.
+
 ## Next integration gates
 
 1. Source readback and additive source encoder/materializer (PR-A/PR-B), plus
    typed source, compact R and semantic readbacks (PR-C/D/E). The minimal
    source writer is still the reviewed all-skinned V1 scope. Mixed-scene
-   materialization, source-frame/camera view and coordinate requalification,
+   materialization, source-frame/camera view (PR-C2a), coordinate requalification and canonical materialization,
    compact-R new precision packet writing where independently qualified,
    and remaining typed semantic/attachment/control fields are separate open gates.
 2. Factory consumer migration: versioned coordinate and camera convention,
@@ -241,3 +271,7 @@ face, graph or manifest scope requires its own compatible pinned evidence.
 The implementation remains source-only and opt-in. Nothing here establishes
 an image-conditioned MARS producer, a general mixed-scene materializer, full
 editable/attachment/control authority or production handoff.
+
+### Derived structural graph partition view
+
+An optional deterministic view groups each raw joint by its nearest verified A19 ancestor, otherwise its own raw-root component. This preserves every raw occurrence, native ID, parent edge, and coordinate authority; offsets and group order are derived only. No independent group supervision, inferred semantic role, physical PART, attachment or graph production authority is introduced. See [graph partition](../mars_graph_partition_v1.md).

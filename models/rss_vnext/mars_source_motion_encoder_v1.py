@@ -94,8 +94,35 @@ def _source_pivot_binding(raw_pivots, articulation, source_node_ids, source_pare
         bits=articulation.coordinates.bits,
     ).articulation.coordinates
     ref = articulation.coordinates
-    _require(all(np.array_equal(getattr(enc,k),getattr(ref,k)) for k in
-                 ("cell","offset","escape_row","escape_xyz")), "SOURCE_PIVOT_BINDING")
+    names = ("cell","offset","escape_row","escape_xyz")
+    if all(np.array_equal(getattr(enc,k),getattr(ref,k)) for k in names):
+        # Historical default exact-value bind, unchanged.
+        return
+    # Nondefault packets can only replay caller-selected exact *raw* source
+    # FP32 rows. Reject otherwise valid-looking decoded-gauge or incomplete
+    # classes; a re-encode with the packet's explicit rows must reproduce the
+    # entire canonical default-plus-request closure.
+    rows = ref.escape_row
+    xy = ref.escape_xyz
+    J = len(raw_pivots)
+    _require(isinstance(rows,np.ndarray) and rows.dtype == np.dtype("uint16") and
+             rows.ndim == 1 and 0 < len(rows) <= J and np.all(rows < J) and
+             np.all(rows[1:] > rows[:-1]) and
+             isinstance(xy,np.ndarray) and xy.dtype == np.dtype("float32") and
+             xy.shape == (len(rows),3) and
+             xy.tobytes(order="C") == raw_pivots[rows].astype(np.float32).tobytes(order="C"),
+             "SOURCE_PIVOT_BINDING")
+    try:
+        explicit = encode_source_articulation_v1(
+            raw_pivots,source_parent,source_node_ids,articulation.role_candidate,
+            bits=ref.bits,required_escape_rows=rows,
+        ).articulation.coordinates
+    except ValueError as exc:
+        raise ValueError("MARS_MOTION_ENCODER_SOURCE_PIVOT_BINDING") from exc
+    _require(all(getattr(explicit,k).dtype == getattr(ref,k).dtype and
+                 getattr(explicit,k).shape == getattr(ref,k).shape and
+                 getattr(explicit,k).tobytes(order="C") == getattr(ref,k).tobytes(order="C")
+                 for k in names), "SOURCE_PIVOT_BINDING")
 
 
 def _affine(a, J):
@@ -193,6 +220,8 @@ def encode_source_replay_local_affines_v1(
 
     The raw source reference pivots define H0 and L0. Then Delta=L0^-1 L(t);
     only the reference translations are inverted, never a posed parent.
+    A nondefault A escape packet must also exactly reproduce the canonical
+    raw FP32 default-plus-request closure. This is source binding only.
     This accepts singular local/posed affines if finite FK is valid. Native
     glTF local matrices in the true authored graph are NOT this gauge.
     """

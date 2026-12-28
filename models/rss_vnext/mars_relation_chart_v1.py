@@ -285,7 +285,7 @@ def load_source_relation_chart_v1(core_root,source):
         rec["files"]["M.npz"]["sha256"],rec["files"]["A.npz"]["sha256"],fs,bpin,ppin)
 
 class RelationTransportAmbiguityHold(ValueError):
-    """Exact duplicate atom ambiguity in an optional strict transport.
+    """Exact effective-descriptor/atom ambiguity in an optional strict transport.
 
     The stage and collision diagnostics refer to chart row addresses, not
     source-native IDs. This is a HOLD, not an automatic tie repair.
@@ -297,19 +297,41 @@ class RelationTransportAmbiguityHold(ValueError):
         super().__init__("MARS_R64_TRANSPORT_AMBIGUITY_HOLD:" + stage)
 
 
-def relation_atom_collision_diagnostics_v1(B,W):
-    """Exact numerical atom-equality classes and their assigned W mass.
+def _exact_equal_row_classes(rows):
+    # Signed zeros compare equal under finite numerical equality. Group one
+    # sort, not a quadratic pair matrix or numerical proximity threshold.
+    _,inverse,counts=np.unique(rows,axis=0,return_inverse=True,return_counts=True)
+    # np.unique's inverse shape changed in NumPy 2.0; flatten for parity.
+    inverse=inverse.reshape(-1)
+    order=np.argsort(inverse,kind="stable"); ends=np.r_[0,np.cumsum(counts)]
+    return sorted((order[ends[i]:ends[i+1]].tolist() for i in np.flatnonzero(counts>1)),
+                  key=lambda ids:ids[0])
 
-    Equality is componentwise equality in the same finite float64 atom
-    domain used by encode/decode. Signed zeros compare equal; no approximate
-    tolerance, clustering, or nearest-neighbor equivalence is used.
 
-    Active means strictly positive mass in the supplied W, even if tiny.
-    For approximate decoded W a positive value can be numerical leakage;
-    we conservatively flag it rather than invent a cutoff. Zero decoded
-    mass is not a certificate that the true class is inactive, nor does
-    absence of duplicates prove global chart injectivity.
-    """
+def _merge_exact_collision_classes(length, projected, descriptors):
+    """Conservative union of two *exact* equal-row relations."""
+    if not descriptors:
+        return projected
+    if not projected:
+        return descriptors
+    parent=np.arange(length,dtype=np.int64)
+    def find(i):
+        while parent[i]!=i:
+            parent[i]=parent[parent[i]];i=int(parent[i])
+        return i
+    for ids in (*projected,*descriptors):
+        first=find(ids[0])
+        for i in ids[1:]:
+            root=find(i)
+            if root!=first: parent[root]=first
+    groups={}
+    # Only vertices in an actual exact collision need a group record.
+    for i in sorted({i for ids in (*projected,*descriptors) for i in ids}):
+        groups.setdefault(find(i),[]).append(i)
+    return sorted(groups.values(),key=lambda ids:ids[0])
+
+
+def _relation_collision_diagnostics_v1(B,W,descriptor_classes=None):
     b=_atoms(B)
     w=_array(W,kind="f")
     _check(w.ndim==2 and w.shape[1]==len(b) and 0<len(w)<=MAX_VERTICES
@@ -317,14 +339,15 @@ def relation_atom_collision_diagnostics_v1(B,W):
            "WEIGHT_SHAPE")
     _check(np.all(w>=0) and np.max(abs(w.sum(1,dtype=np.float64)-1))<=1e-6,
            "WEIGHT_SIMPLEX")
-    _,inverse,counts=np.unique(b,axis=0,return_inverse=True,return_counts=True)
-    # Deterministic row-ordered classes. A class is only a group of equal
-    # descriptors, never permission to merge joint occurrences.
-    classes=sorted((np.flatnonzero(inverse==i).tolist()
-                    for i in np.flatnonzero(counts>1)),key=lambda ids:ids[0])
+    projected=_exact_equal_row_classes(b)
+    classes=projected if descriptor_classes is None else _merge_exact_collision_classes(
+        len(b),projected,descriptor_classes)
     row_mass=np.zeros(len(w),dtype=np.float64)
     active=np.zeros(len(w),dtype=bool)
     details=[]
+    p_rep={i:ids[0] for ids in projected for i in ids}
+    d_rep={} if descriptor_classes is None else {
+        i:ids[0] for ids in descriptor_classes for i in ids}
     for ids in classes:
         mass=np.zeros(len(w),dtype=np.float64)
         present=np.zeros(len(w),dtype=bool)
@@ -333,10 +356,21 @@ def relation_atom_collision_diagnostics_v1(B,W):
             present|=w[:,i]>0
         row_mass+=mass
         active|=present
-        details.append(dict(atom_rows=ids,active_weight_rows=int(present.sum()),
-                            total_collision_mass=float(mass.sum()),
-                            max_row_collision_mass=float(mass.max())))
-    return dict(equality="EXACT_NUMERICAL_ATOM_ROWS",active_rule="W_STRICTLY_POSITIVE",
+        detail=dict(atom_rows=ids,active_weight_rows=int(present.sum()),
+                    total_collision_mass=float(mass.sum()),max_row_collision_mass=float(mass.max()))
+        if descriptor_classes is not None:
+            # The merged class can be transitive; expose the distinct exact
+            # equality reasons instead of claiming every final atom is equal.
+            pr={};dr={}
+            for i in ids:
+                if i in p_rep:pr.setdefault(p_rep[i],[]).append(i)
+                if i in d_rep:dr.setdefault(d_rep[i],[]).append(i)
+            detail["exact_projected_atom_groups"]=list(pr.values())
+            detail["exact_effective_descriptor_groups"]=list(dr.values())
+        details.append(detail)
+    out=dict(equality=("EXACT_NUMERICAL_ATOM_ROWS" if descriptor_classes is None else
+                       "EXACT_EFFECTIVE_DESCRIPTOR_OR_PROJECTED_ATOM_ROWS"),
+                active_rule="W_STRICTLY_POSITIVE",
                 weight_rows=len(w),atom_rows=len(b),collision_class_count=len(classes),
                 colliding_atom_count=sum(map(len,classes)),
                 active_collision_class_count=sum(d["active_weight_rows"]>0 for d in details),
@@ -345,6 +379,40 @@ def relation_atom_collision_diagnostics_v1(B,W):
                 max_row_collision_mass=float(row_mass.max()),
                 classes=details,global_injectivity_certificate=False,
                 exact_weight_authority=False)
+    if descriptor_classes is not None:
+        out["exact_effective_descriptor_class_count"]=len(descriptor_classes)
+        out["exact_projected_atom_class_count"]=len(projected)
+    return out
+
+
+def relation_atom_collision_diagnostics_v1(B,W):
+    """Exact projected numerical atom-equality classes and assigned W mass.
+
+    Equality is componentwise equality in the same finite float64 atom
+    domain used by encode/decode. Signed zeros compare equal; no approximate
+    tolerance, clustering, or nearest-neighbor equivalence is used. This
+    B-only diagnostic cannot identify different rounded projections of an
+    identical effective descriptor; strict graph transport also checks that
+    exact preprojection equality independently.
+
+    Active means strictly positive mass in the supplied W, even if tiny.
+    For approximate decoded W a positive value can be numerical leakage;
+    we conservatively flag it rather than invent a cutoff. Zero decoded
+    mass is not a certificate that the true class is inactive, nor does
+    absence of duplicates prove global chart injectivity.
+    """
+    return _relation_collision_diagnostics_v1(B,W)
+
+
+def _exact_effective_descriptor_classes(joints,parent,fit):
+    # Same effective finite descriptor as the pinned atom builder, but
+    # equality is tested *before* any BLAS/RFF matrix arithmetic. Identical
+    # input rows can round differently on different vectorized kernels.
+    # Distinct raw descriptors can also become exactly equal after clipping.
+    E=graph_relation_features_v1(joints,parent)
+    D=np.clip((E-fit.edge_mean)/fit.edge_std,-6,6)
+    _check(np.isfinite(D).all(),"DESCRIPTORS_NONFINITE")
+    return _exact_equal_row_classes(D)
 
 
 def _hold_active_collision(stage, diagnostics):
@@ -361,9 +429,10 @@ def transport_relation_chart_v1(Z,joints,parent,new_joints,new_parent,fit,*,dest
     Keep current continuous weights across repeated coordinate edits rather
     than repeatedly quantizing; FP16 is explicit for R373 historical replay.
 
-    strict_ambiguity=True refuses active exact duplicate atom classes in
-    the approximate source readout, destination W before re-encoding, or
-    destination readout. It does not establish unique inversion, true
+    strict_ambiguity=True refuses active equivalence classes of exactly
+    equal finite effective preprojection descriptors or exact projected
+    atom rows (conservative union) in the approximate source readout,
+    destination W before re-encoding, or destination readout. It does not establish unique inversion, true
     support, source authority, or safety against near-equal atoms and other
     rank deficiencies. Default approximate return remains unchanged.
     """
@@ -378,12 +447,14 @@ def transport_relation_chart_v1(Z,joints,parent,new_joints,new_parent,fit,*,dest
     _check(np.array_equal(q,expected),"TRANSPORT_TOPOLOGY")
     cur,curdiag=decode_relation_chart_v1(Z,B,fit)
     if strict_ambiguity:
-        source_collision=relation_atom_collision_diagnostics_v1(B,cur)
+        source_classes=_exact_effective_descriptor_classes(joints,parent,fit)
+        source_collision=_relation_collision_diagnostics_v1(B,cur,source_classes)
         _hold_active_collision("SOURCE_DECODED",source_collision)
     target_atoms=build_relation_atoms_v1(new_joints,new_parent,fit)
     current_reindexed=cur[:,order]
     if strict_ambiguity:
-        destination_input_collision=relation_atom_collision_diagnostics_v1(target_atoms,current_reindexed)
+        destination_classes=_exact_effective_descriptor_classes(new_joints,new_parent,fit)
+        destination_input_collision=_relation_collision_diagnostics_v1(target_atoms,current_reindexed,destination_classes)
         _hold_active_collision("DESTINATION_REINDEXED",destination_input_collision)
     z=encode_relation_chart_v1(current_reindexed,target_atoms,fit)
     if quantize_fp16:
@@ -391,7 +462,7 @@ def transport_relation_chart_v1(Z,joints,parent,new_joints,new_parent,fit,*,dest
         _check(np.isfinite(z).all(),"TRANSPORT_FP16")
     w,diag=decode_relation_chart_v1(z,target_atoms,fit)
     if strict_ambiguity:
-        destination_output_collision=relation_atom_collision_diagnostics_v1(target_atoms,w)
+        destination_output_collision=_relation_collision_diagnostics_v1(target_atoms,w,destination_classes)
         _hold_active_collision("DESTINATION_DECODED",destination_output_collision)
     out=dict(code=z,weights=w,current_weights=current_reindexed,
                 diagnostics=diag,current_diagnostics=curdiag,

@@ -66,9 +66,19 @@ class EncodedSourceArticulation:
                     role=a.role_candidate, source_node_ids=a.source_node_ids)
 
 
+def _required_escape_indices(rows, J):
+    if rows is None:
+        return None
+    _require(isinstance(rows, np.ndarray) and rows.dtype.kind in "iu" and
+             rows.ndim == 1 and len(rows) <= J and
+             np.all((rows >= 0) & (rows < J)) and
+             len(np.unique(rows)) == len(rows), "REQUIRED_ESCAPE_ROWS")
+    return np.sort(rows.astype(np.int64))
+
+
 def encode_source_articulation_v1(
     pivots: np.ndarray, parent: np.ndarray, source_node_ids: np.ndarray,
-    role_candidate: np.ndarray, *, bits: int = 8,
+    role_candidate: np.ndarray, *, bits: int = 8, required_escape_rows=None,
 ) -> EncodedSourceArticulation:
     """Encode verified source graph pivot coordinates without welding any rows.
 
@@ -88,6 +98,14 @@ def encode_source_articulation_v1(
 
     Pass the explicitly qualified bit depth. A precise coordinate roundtrip
     alone does not prove coupled learned R/skin or mechanical replay capacity.
+
+    Optional required_escape_rows is a one-dimensional unique integer array
+    of raw occurrence row addresses selected by a caller, not a motion or
+    semantic claim. Default collision closure is always executed first.
+    Nonempty requests promote entire exact source coordinate classes and
+    close any new false coincidences. None or an empty integer array takes
+    the unchanged default path. Escapes preserve caller FP32 values, not
+    unobserved higher precision source or motion accuracy.
     """
     _require(type(bits) is int and bits in (8, 10), "OFFSET_BITS")
     _require(isinstance(pivots, np.ndarray) and pivots.dtype.kind == "f" and
@@ -96,6 +114,7 @@ def encode_source_articulation_v1(
              "PIVOT_FP32_DOMAIN")
     _require(np.isfinite(pivots).all(), "PIVOT_RANGE")
     J = len(pivots)
+    request = _required_escape_indices(required_escape_rows, J)
 
     _require(isinstance(parent, np.ndarray) and parent.dtype.kind in "iu" and
              parent.shape == (J,) and np.all((parent >= -1) & (parent < J)),
@@ -157,6 +176,28 @@ def encode_source_articulation_v1(
     else:
         raise ValueError("MARS_A_ENCODER_PRECISION_CLOSURE_LIMIT")
 
+    iteration_count = it + 1
+    if request is not None and len(request):
+        mandatory = keep.copy()
+        keep[inverse[request]] = True
+        # All previously kept rows already equal X and all others retain the
+        # original quantization, so additional exact classes can be imposed
+        # without re-flooring or changing any cell or offset.
+        for extra_it in range(len(X) + 1):
+            Y[keep] = X[keep]
+            _, ic, counts = np.unique(Y, axis=0, return_inverse=True, return_counts=True)
+            collision = counts[ic.reshape(-1)] > 1
+            if not collision.any():
+                break
+            prev = int(keep.sum())
+            keep[collision] = True
+            _require(int(keep.sum()) > prev, "PRECISION_CLOSURE_STALLED")
+        else:
+            raise ValueError("MARS_A_ENCODER_PRECISION_CLOSURE_LIMIT")
+        iteration_count += extra_it + 1
+        _require(np.all(keep[mandatory]) and np.all(keep[inverse[request]]),
+                 "REQUIRED_ESCAPE_CLOSURE")
+
     occ_keep = keep[inverse]
     escape_row = np.flatnonzero(occ_keep).astype(np.uint16)
     packet = OccurrenceCoordinatePacket(
@@ -193,7 +234,7 @@ def encode_source_articulation_v1(
         initial_false_coincident_nodes=first_nodes,
         initial_false_coincident_pairs=first_pairs,
         escape_classes=int(keep.sum()),
-        escape_rows=len(escape_row), iterations=it+1,
+        escape_rows=len(escape_row), iterations=iteration_count,
         pivot_max=float(np.linalg.norm(decoded-x, axis=1).max()),
         edge_vector_max=float(np.linalg.norm(ed, axis=1).max(initial=0.)),
     )
@@ -203,7 +244,7 @@ def encode_source_articulation_v1(
 def select_source_articulation_precision_v1(
     pivots: np.ndarray, parent: np.ndarray, source_node_ids: np.ndarray,
     role_candidate: np.ndarray, *,
-    qualify: Callable[[EncodedSourceArticulation], bool],
+    qualify: Callable[[EncodedSourceArticulation], bool], required_escape_rows=None,
 ) -> EncodedSourceArticulation:
     """Try Q8 then Q10, only accepting an external source-mechanics court.
 
@@ -213,11 +254,20 @@ def select_source_articulation_precision_v1(
     values must be actual bool; a failure at Q10 fails closed. This does not
     record or confer Factory/teacher/production admission and does not persist
     the external court receipt. The caller must retain that receipt separately.
+    An optional explicit escape request is forwarded unchanged in meaning to
+    both bit-depth candidates; it cannot replace the external court.
     """
     _require(callable(qualify), "MECHANICAL_COURT_REQUIRED")
+    # Validate/bound the explicit request and snapshot it before an external
+    # court callback can modify the caller's request between bit depths.
+    request = None
+    if required_escape_rows is not None:
+        _require(isinstance(pivots, np.ndarray) and pivots.ndim == 2 and
+                 0 < len(pivots) <= MAX_JOINTS, "PIVOT_FP32_DOMAIN")
+        request = _required_escape_indices(required_escape_rows, len(pivots))
     for bits in (8, 10):
         a = encode_source_articulation_v1(
-            pivots, parent, source_node_ids, role_candidate, bits=bits
+            pivots, parent, source_node_ids, role_candidate, bits=bits, required_escape_rows=request
         )
         accepted = qualify(a)
         _require(type(accepted) is bool, "MECHANICAL_COURT_RESULT")

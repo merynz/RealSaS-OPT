@@ -69,9 +69,11 @@ def read_mars_factory_source_v1(core_root, weight_root, actor, *,
     )
 
 
-def read_mars_typed_factory_source_v1(root, actor, *, source_manifest_sha256, source_purpose):
-    """Explicit typed source replay only; no automatic V1 or training fallback."""
+def read_mars_typed_factory_source_v1(root, actor, *, source_manifest_sha256, source_purpose, multi_skin_witness=None):
+    """Explicit typed source replay only; optional independently pinned v3
+    multi-skin witness, no automatic V1 or training fallback."""
     from .mars_typed_source_operator_v1 import load_mars_typed_source_v1
     return load_mars_typed_source_v1(root, actor,
                                     source_manifest_sha256=source_manifest_sha256,
-                                    purpose=source_purpose)
+                                    purpose=source_purpose,
+                                    multi_skin_witness=multi_skin_witness)

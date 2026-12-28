@@ -185,6 +185,8 @@ class SourceBindMomentV1:
     @property
     def encoding(self): return self._encoding
     @property
+    def pose_count(self): return len(self._source.pose_ids)
+    @property
     def material_mode(self): return self._mode
     @property
     def rigid_owner_graph_row(self): return self._owner

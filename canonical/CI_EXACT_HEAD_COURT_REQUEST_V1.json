@@ -1,6 +1,6 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "mars-typed-semantic-evidence-contract-20261228",
-  "purpose": "Exact-head full CPU court for documentation-only typed MARS semantic evidence successor contract; current V1/V3 source readbacks, V181 and default inference unchanged; no training or product admission",
+  "request_id": "mars-single-skin-source-writer-v1-20261228",
+  "purpose": "Exact-head full CPU court for additive opt-in pure single-skin typed source writer over existing pinned native source parser, strict clip evaluator and typed source reader; V181/default inference unchanged; no training or product admission",
   "admission_granted": false
 }

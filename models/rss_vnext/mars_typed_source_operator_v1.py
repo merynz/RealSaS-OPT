@@ -7,6 +7,7 @@ uses the same corner-first P1 query convention as MARS.SourceCore.v1.
 """
 from dataclasses import dataclass, replace
 import io
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -32,6 +33,15 @@ MAX_MORPH_ENTRIES = 8_000_000
 MAX_CONTROLS = 65_535
 _CONSTRUCTION_TOKEN = object()
 FRAME_WITNESS_SCHEMA = "MARS_TYPED_SOURCE_FRAME_WITNESS_V1"
+MULTI_SKIN_WITNESS_SCHEMA = "MARS_TYPED_SOURCE_MULTI_SKIN_WITNESS_V1"
+MULTI_SKIN_NORMALIZATION = "POSITIVE_RAW_CSR_ROW_SUM_FP64"
+MAX_MULTI_SKIN_WITNESS_BYTES = 4 * 1024**2
+MULTI_SKIN_WITNESS_ARRAYS = (
+    "source_vertex_address", "operator_kind", "source_vertex_skin_id",
+    "source_skin_slot_skin_id", "source_skin_slot_index", "source_skin_palette",
+    "source_inverse_bind", "source_skin_indptr", "source_skin_columns",
+    "source_skin_raw_values",
+)
 
 _BASE = """policy source_sha256 source_vertex_address source_face_address faces
 face_material_source_id source_bind_xyz reference_world_xyz reference_state_index
@@ -287,7 +297,7 @@ def _coefficients_at(q, state):
     return out
 
 
-def _validate_morph(q):
+def _validate_morph(q, *, allow_multi_skin=False):
     _shape(q["morph_composition"], (), _text, "MORPH_COMPOSITION")
     _need(str(q["morph_composition"]) == _COMPOSITION, "MORPH_COMPOSITION")
     n = len(q["source_bind_xyz"]); p = len(q["source_parent"]); s = len(q["source_states"])
@@ -299,10 +309,23 @@ def _validate_morph(q):
     _shape(vs, (n,), _int, "SKIN_SLOT_NAMESPACE")
     skin = q["operator_kind"] == SKIN
     _need(np.all(vs[~skin] == -1) and np.all(vs[skin] >= 0), "SKIN_SLOT_NAMESPACE")
-    # Source contract can distinguish skin IDs; C1 has no qualified multi-skin fixtures.
-    _need(len(np.unique(si)) <= 1, "MULTI_SKIN_UNSUPPORTED")
-    _need(np.array_equal(np.sort(sl), np.arange(k)), "SKIN_SLOT_INDEX")
-    _unique(q["source_skin_palette"], "DUPLICATE_PALETTE_NODE")
+    # The default source contract remains single-skin. Only the explicitly
+    # pinned opt-in loader below permits distinct namespaces in a v3 packet.
+    if not allow_multi_skin:
+        _need(len(np.unique(si)) <= 1, "MULTI_SKIN_UNSUPPORTED")
+        _need(np.array_equal(np.sort(sl), np.arange(k)), "SKIN_SLOT_INDEX")
+        _unique(q["source_skin_palette"], "DUPLICATE_PALETTE_NODE")
+    else:
+        order = np.lexsort((sl, si))
+        sorted_si = si[order]
+        _need(len(np.unique(sorted_si)) > 1, "MULTI_SKIN_WITNESS_NOT_APPLICABLE")
+        starts = np.r_[0, np.flatnonzero(sorted_si[1:] != sorted_si[:-1])+1]
+        counts = np.diff(np.r_[starts, k])
+        # Every skin has a complete, unique 0..K_skin-1 local slot inventory.
+        # Flat row order is authoritative and must not be reordered here.
+        expected = np.arange(k) - np.repeat(starts, counts)
+        _need(np.array_equal(sl[order], expected), "SKIN_SLOT_INDEX")
+        _unique(np.column_stack((si, q["source_skin_palette"])), "DUPLICATE_PALETTE_NODE")
     rows = np.repeat(np.arange(n), np.diff(q["source_skin_indptr"]))
     _need(np.array_equal(vs[rows], si[q["source_skin_columns"]]), "CROSS_SKIN_SLOT")
     ca = q["morph_control_addresses"]; ta = q["morph_target_addresses"]
@@ -430,6 +453,10 @@ class TypedSourceBinding:
     source_frame_scope_sha256: str | None = None
     historical_frame_scope_sha256: str | None = None
     mars_frame_scope_sha256: str | None = None
+    multi_skin_witness_sha256: str | None = None
+    multi_skin_source_audit_sha256: str | None = None
+    multi_skin_normalization_policy_sha256: str | None = None
+    multi_skin_replay_evidence_sha256: str | None = None
 
 
 class MarsTypedSourceOperatorV1:
@@ -604,7 +631,143 @@ def _mars_transform(root, frame, binding):
     return T
 
 
-def _load(root, actor, *, source_manifest_sha256, purpose):
+def multi_skin_witness_array_sha256(value):
+    """Exact byte/shape/dtype binding for externally checked source arrays.
+
+    The digest is not itself independent source verification. Supply a
+    witness derived from checked original source, never self-authorize by
+    hashing arbitrary packet arrays. No normalization or slot sorting.
+    """
+    a = np.asarray(value)
+    _need(not a.dtype.hasobject and a.dtype.fields is None, "MULTI_SKIN_WITNESS_ARRAY")
+    h = sha256()
+    h.update(b"MARS_TYPED_MULTI_SKIN_ARRAY_V1\0")
+    h.update(json.dumps([a.dtype.str, list(a.shape)], separators=(",", ":")).encode("ascii"))
+    h.update(b"\0")
+    h.update(np.ascontiguousarray(a).view(np.uint8))
+    return h.hexdigest()
+
+
+def _canonical_skin_array_sha256(value, dtype, index=None):
+    """Canonical little-endian semantic byte digest; bounded chunk mapping."""
+    a = np.asarray(value)
+    dtype = np.dtype(dtype)
+    shape = a.shape if index is None else (len(index), *a.shape[1:])
+    h = sha256()
+    h.update(b"MARS_TYPED_MULTI_SKIN_CANONICAL_ARRAY_V1\0")
+    h.update(json.dumps([dtype.str, list(shape)], separators=(",", ":")).encode("ascii"))
+    h.update(b"\0")
+    for i in range(0, shape[0], 65536):
+        sl = slice(i,i+65536)
+        chunk = a[sl] if index is None else a[index[sl]]
+        h.update(np.ascontiguousarray(chunk, dtype=dtype).view(np.uint8))
+    return h.hexdigest()
+
+
+def multi_skin_witness_semantic_sha256(q):
+    """Canonical source slot and CSR digests, independent of flat slot order.
+
+    Input must be independently verified and domain checked. Physical slots
+    are ordered by skin/local-slot for this digest only. Material rows and
+    positive CSR influence order are NOT changed; each flat column is
+    represented by its true skin/local-slot address. Exact packet array
+    digests remain required separately (including original dtype/bytes).
+    """
+    si, sl = q["source_skin_slot_skin_id"], q["source_skin_slot_index"]
+    order = np.lexsort((sl,si))
+    slot = {name:_canonical_skin_array_sha256(q[name],dtype,order)
+            for name,dtype in (("source_skin_slot_skin_id","<i8"),("source_skin_slot_index","<i8"),
+                               ("source_skin_palette","<i8"),("source_inverse_bind","<f8"))}
+    csr = {name:_canonical_skin_array_sha256(q[name],dtype)
+           for name,dtype in (("source_vertex_address","<i8"),("source_vertex_skin_id","<i8"),
+                              ("source_skin_indptr","<i8"),("source_skin_raw_values","<f8"))}
+    col = q["source_skin_columns"]
+    csr["positive_slot_skin_id"] = _canonical_skin_array_sha256(si,"<i8",col)
+    csr["positive_slot_local_index"] = _canonical_skin_array_sha256(sl,"<i8",col)
+    return dict(slot_semantic_sha256=_scope_digest("MARS_TYPED_MULTI_SKIN_SLOT_V1",**slot),
+                raw_csr_semantic_sha256=_scope_digest("MARS_TYPED_MULTI_SKIN_CSR_V1",**csr))
+
+
+def _multi_skin_witness(root, request, q, binding):
+    # Separate caller pin, not a boolean or a manifest-embedded opt-in. The
+    # external caller owns independent source-audit authority and must supply
+    # the exact independently checked witness file. No source extraction in
+    # this source replay loader.
+    _need(isinstance(request, dict) and set(request)=={"file","sha256","bytes"}
+          and isinstance(request["file"], str) and _hex(request["sha256"])
+          and type(request["bytes"]) is int and 0 < request["bytes"] <= MAX_MULTI_SKIN_WITNESS_BYTES,
+          "MULTI_SKIN_WITNESS_PIN")
+    content = _read(root, request["file"], request["sha256"], request["bytes"],
+                    limit=MAX_MULTI_SKIN_WITNESS_BYTES)
+    def pairs(items):
+        out = {}
+        for k, v in items:
+            _need(k not in out, "MULTI_SKIN_WITNESS_DUPLICATE_KEY")
+            out[k] = v
+        return out
+    def reject(raw):
+        raise ValueError("MARS_TYPED_SOURCE_MULTI_SKIN_WITNESS_NONINTEGER")
+    try:
+        witness = json.loads(content, object_pairs_hook=pairs, parse_float=reject, parse_constant=reject)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+        raise ValueError("MARS_TYPED_SOURCE_MULTI_SKIN_WITNESS_JSON") from exc
+    fields = {"schema", "state", "source_only", "teacher_admission", "training_admission",
+              "production_admission", "legal_control_claim", "source_sha256",
+              "source_manifest_sha256", "packet_sha256", "source_scope_sha256",
+              "source_audit_sha256", "source_normalization_policy_receipt_sha256",
+              "source_replay_evidence_sha256", "normalization", "mesh_node_skin_rows",
+              "skin_slot_counts", "array_sha256", "semantic_sha256"}
+    _need(isinstance(witness,dict) and set(witness)==fields
+          and witness["schema"] == MULTI_SKIN_WITNESS_SCHEMA
+          and witness["state"] == "VERIFIED_SOURCE_NAMESPACE_AND_RAW_WEIGHT_POLICY"
+          and witness["source_only"] is True
+          and all(witness[x] is False for x in ("teacher_admission","training_admission",
+                                              "production_admission","legal_control_claim"))
+          and witness["source_sha256"] == binding.source_sha256
+          and witness["source_manifest_sha256"] == binding.manifest_sha256
+          and witness["packet_sha256"] == binding.packet_sha256
+          and witness["source_scope_sha256"] == binding.source_scope_sha256
+          and all(_hex(witness[k]) for k in ("source_audit_sha256",
+                    "source_normalization_policy_receipt_sha256","source_replay_evidence_sha256"))
+          and witness["normalization"] == MULTI_SKIN_NORMALIZATION,
+          "MULTI_SKIN_WITNESS_SCOPE")
+    ar = witness["array_sha256"]
+    _need(isinstance(ar,dict) and set(ar)==set(MULTI_SKIN_WITNESS_ARRAYS)
+          and all(_hex(ar[k]) and ar[k]==multi_skin_witness_array_sha256(q[k])
+                  for k in MULTI_SKIN_WITNESS_ARRAYS), "MULTI_SKIN_WITNESS_ARRAY_BINDING")
+    namespace, counts = np.unique(q["source_skin_slot_skin_id"],return_counts=True)
+    want_counts = np.column_stack((namespace,counts)).tolist()
+    got_counts = witness["skin_slot_counts"]
+    _need(isinstance(got_counts,list) and len(got_counts)==len(want_counts)
+          and all(isinstance(row,list) and len(row)==2 and all(type(v) is int for v in row)
+                  for row in got_counts)
+          and got_counts==want_counts, "MULTI_SKIN_WITNESS_SLOT_COUNTS")
+    sem = witness["semantic_sha256"]
+    _need(isinstance(sem,dict) and set(sem)=={"slot_semantic_sha256","raw_csr_semantic_sha256"}
+          and all(_hex(v) for v in sem.values())
+          and sem==multi_skin_witness_semantic_sha256(q), "MULTI_SKIN_WITNESS_SEMANTIC_BINDING")
+    # Exact original raw mesh-node -> authored skin namespace (or -1 for
+    # nonskin mesh node). No mixed or invented per-row owner under one raw
+    # mesh node is admitted by this conservative v3 opt-in.
+    mesh = witness["mesh_node_skin_rows"]
+    va = q["source_vertex_address"][:,0]
+    nodes, ix = np.unique(va, return_inverse=True)
+    _need(isinstance(mesh,list) and len(mesh)==len(nodes)
+          and all(isinstance(row,list) and len(row)==2 and
+                  all(type(v) is int and -1 <= v <= 2**63-1 for v in row) for row in mesh),
+          "MULTI_SKIN_WITNESS_MESH_NAMESPACE")
+    mapping = np.array(mesh, dtype=np.int64)
+    _need(np.array_equal(mapping[:,0], nodes)
+          and np.all(np.isin(mapping[:,1], np.r_[-1,np.unique(q["source_skin_slot_skin_id"])]))
+          and np.array_equal(mapping[ix,1], q["source_vertex_skin_id"]),
+          "MULTI_SKIN_WITNESS_MESH_NAMESPACE")
+    return replace(binding, multi_skin_witness_sha256=request["sha256"],
+                   multi_skin_source_audit_sha256=witness["source_audit_sha256"],
+                   multi_skin_normalization_policy_sha256=witness["source_normalization_policy_receipt_sha256"],
+                   multi_skin_replay_evidence_sha256=witness["source_replay_evidence_sha256"])
+
+
+def _load(root, actor, *, source_manifest_sha256, purpose, multi_skin_witness=None):
     """Explicit externally pinned typed source-only load, never Factory admission.
     Manifest supplies typed authority; the legacy actor packet remains unchanged."""
     _need(type(purpose) is str and purpose == SOURCE_PURPOSE, "PURPOSE_HOLD")
@@ -622,7 +785,9 @@ def _load(root, actor, *, source_manifest_sha256, purpose):
     q = _read_fields(_packet(root, rec["file"], rec), ver)
     _validate_base(q, ver, rec["source_sha256"])
     q = _upgrade(q, ver, rec.get("legacy_single_skin_audit"))
-    _validate_morph(q)
+    if multi_skin_witness is not None:
+        _need(ver == 3, "MULTI_SKIN_WITNESS_VERSION")
+    _validate_morph(q, allow_multi_skin=multi_skin_witness is not None)
     groups = _host_groups(q, ver)
     # Bind exact packet bytes and original ordered row/pose scope. Frame is
     # separately bound by the caller-authenticated manifest (no circular hash).
@@ -631,6 +796,8 @@ def _load(root, actor, *, source_manifest_sha256, purpose):
     binding = TypedSourceBinding(actor, rec["sha256"], source_manifest_sha256, rec["source_sha256"], scope,
                                  _scope_digest("MARS_TYPED_FACE_CORNER_SCOPE_V1", **fields),
                                  _scope_digest("MARS_TYPED_POSE_SCOPE_V1", **fields))
+    if multi_skin_witness is not None:
+        binding = _multi_skin_witness(root, multi_skin_witness, q, binding)
     frame = _mars_transform(root, rec.get("mars_frame"), binding)
     # Raw address tokens stay stable through an authorized frame rebind.
     # Coordinate-bearing observations must pin the independent frame token,
@@ -663,14 +830,19 @@ def _load(root, actor, *, source_manifest_sha256, purpose):
     return obj
 
 
-def load_mars_typed_source_v1(root, actor, *, source_manifest_sha256, purpose):
+def load_mars_typed_source_v1(root, actor, *, source_manifest_sha256, purpose, multi_skin_witness=None):
     """Load an externally pinned legacy typed replay packet, failing closed.
 
     This public source-only API does not expose training or actor admission.
     Malformed array shapes, NPZ/NPY headers and missing fields become an
     explicit rejected packet, not a fallback to a different source reader.
+    Default multi-skin remains HOLD. Optional multi_skin_witness is a
+    separate externally pinned independently checked v3 namespace and
+    raw-weight normalization witness; it cannot confer training, frame,
+    native W32/R64, or product authority.
     """
     try:
-        return _load(root, actor, source_manifest_sha256=source_manifest_sha256, purpose=purpose)
+        return _load(root, actor, source_manifest_sha256=source_manifest_sha256, purpose=purpose,
+                     multi_skin_witness=multi_skin_witness)
     except (OSError, KeyError, IndexError, TypeError, OverflowError, zipfile.BadZipFile, np.linalg.LinAlgError) as exc:
         raise ValueError("MARS_TYPED_SOURCE_MALFORMED_PACKET") from exc

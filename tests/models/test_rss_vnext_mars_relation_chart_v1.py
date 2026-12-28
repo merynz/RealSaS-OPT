@@ -105,3 +105,108 @@ def test_dense_chart_not_globally_injective():
     z=m.encode_relation_chart_v1(np.stack([Wp,Wm]),B,f)
     assert np.max(abs(z[0]-z[1]))<1e-12
     assert .5*abs(Wp-Wm).sum()>.01
+
+
+def equal_sibling_graph():
+    return np.array([[0.,0.,0.],[.1,.2,0.],[.1,.2,0.]]),np.array([-1,0,0],dtype=np.int32)
+
+
+def test_exact_sibling_swap_witness_transport_holds_not_silently_readdresses():
+    j,p=equal_sibling_graph(); f=m.RelationFitV1.from_mapping(fit_data())
+    B=m.build_relation_atoms_v1(j,p,f)
+    assert np.array_equal(B[1],B[2])
+    W=np.array([[0.,1.,0.],[0.,0.,1.]])
+    Z=m.encode_relation_chart_v1(W,B,f)
+    assert np.array_equal(Z[0],Z[1])
+    # Same chart, different valid source support and different synthetic
+    # physical response; equal atom rows are NOT interchangeable mechanics.
+    shifts=np.array([[0.,0.,0.],[.2,0.,0.],[-.3,0.,0.]])
+    assert np.linalg.norm((W@shifts)[0]-(W@shifts)[1])==.5
+    new_j=j.copy();new_j[2,1]+=.1
+    assert not np.array_equal(m.build_relation_atoms_v1(new_j,p,f)[1],
+                              m.build_relation_atoms_v1(new_j,p,f)[2])
+    # Old diagnostic API still returns an approximate transport. The two
+    # equal chart rows remain equal, even after graph coordinates split.
+    old=m.transport_relation_chart_v1(Z,j,p,new_j,p,f)
+    assert np.array_equal(old["code"][0],old["code"][1])
+    assert "ambiguity_diagnostics" not in old
+    with pytest.raises(m.RelationTransportAmbiguityHold) as e:
+        m.transport_relation_chart_v1(Z,j,p,new_j,p,f,strict_ambiguity=True)
+    assert e.value.stage=="SOURCE_DECODED"
+    d=e.value.diagnostics
+    assert d["classes"][0]["atom_rows"]==[1,2]
+    assert d["active_collision_weight_rows"]==2
+    assert d["total_collision_mass"]==pytest.approx(2.)
+    assert not d["global_injectivity_certificate"]
+
+
+def test_destination_collapse_is_guarded_before_reencoding():
+    j,p=equal_sibling_graph();f=m.RelationFitV1.from_mapping(fit_data())
+    src=j.copy();src[2,1]+=.1
+    B=m.build_relation_atoms_v1(src,p,f)
+    W=np.array([[0.,0.,1.]])
+    Z=m.encode_relation_chart_v1(W,B,f)
+    with pytest.raises(m.RelationTransportAmbiguityHold) as e:
+        m.transport_relation_chart_v1(Z,src,p,j,p,f,strict_ambiguity=True)
+    assert e.value.stage=="DESTINATION_REINDEXED"
+    assert e.value.diagnostics["active_collision_weight_rows"]==1
+
+
+def test_strict_unchanged_noncollision_and_permutation():
+    j,p=graph();f=m.RelationFitV1.from_mapping(fit_data());B=m.build_relation_atoms_v1(j,p,f)
+    W=np.array([[.2,.1,.3,.15,.25]])
+    Z=m.encode_relation_chart_v1(W,B,f)
+    order=np.array([4,2,1,3,0]);inv=np.argsort(order)
+    q=np.where(p[order]>=0,inv[np.maximum(p[order],0)],-1)
+    a=m.transport_relation_chart_v1(Z,j,p,j[order],q,f,destination_to_source=order)
+    b=m.transport_relation_chart_v1(Z,j,p,j[order],q,f,destination_to_source=order,strict_ambiguity=True)
+    assert set(b)-set(a)=={"ambiguity_diagnostics"}
+    for k in ("code","weights","current_weights"):
+        np.testing.assert_array_equal(a[k],b[k])
+    for k in ("source_decoded","destination_reindexed","destination_decoded"):
+        assert b["ambiguity_diagnostics"][k]["collision_class_count"]==0
+    assert b["ambiguity_diagnostics"]["exact_duplicate_active_check_passed"]
+    assert not b["ambiguity_diagnostics"]["global_injectivity_certificate"]
+    with pytest.raises(ValueError,match="STRICT_AMBIGUITY_TYPE"):
+        m.transport_relation_chart_v1(Z,j,p,j[order],q,f,destination_to_source=order,strict_ambiguity=1)
+
+
+def test_exact_classes_signed_zero_and_no_hidden_positive_cutoff():
+    B=np.zeros((5,63),dtype=np.float64)
+    B[1,0]=-0.
+    B[2,0]=np.nextafter(0.,1.)  # distinct, not merged
+    B[3:,0]=1. 
+    tiny=np.nextafter(0.,1.)
+    W=np.array([[0.,tiny,1.,0.,0.],[0.,0.,0.,.5,.5]])
+    d=m.relation_atom_collision_diagnostics_v1(B,W)
+    assert [x["atom_rows"] for x in d["classes"]]==[[0,1],[3,4]]
+    assert d["classes"][0]["total_collision_mass"]==tiny
+    assert d["active_collision_class_count"]==2
+    assert d["active_collision_weight_rows"]==2
+    assert d["colliding_atom_count"]==4
+    inactive=m.relation_atom_collision_diagnostics_v1(B,np.array([[0.,0.,1.,0.,0.]]))
+    assert inactive["collision_class_count"]==2
+    assert inactive["active_collision_weight_rows"]==0
+    assert inactive["total_collision_mass"]==0.
+    with pytest.raises(ValueError):m.relation_atom_collision_diagnostics_v1(B,np.array([[0.,0.,1.,-1.,1.]]))
+
+
+def test_strict_guards_destination_readout_leakage(monkeypatch):
+    j,p=equal_sibling_graph();f=m.RelationFitV1.from_mapping(fit_data())
+    src=j.copy();src[2,1]+=.1
+    B=m.build_relation_atoms_v1(src,p,f)
+    W=np.array([[1.,0.,0.]])
+    Z=m.encode_relation_chart_v1(W,B,f)
+    # Inject tiny positive destination readout leakage to test the guard
+    # independent of platform NNLS roundoff. Actual entry point is used.
+    calls=[]
+    tiny=np.nextafter(0.,1.)
+    def simulated_readout(z,b,fit):
+        calls.append(1)
+        return (W.copy() if len(calls)==1 else np.array([[1.,tiny,0.]])),{}
+    monkeypatch.setattr(m,"decode_relation_chart_v1",simulated_readout)
+    with pytest.raises(m.RelationTransportAmbiguityHold) as e:
+        m.transport_relation_chart_v1(Z,src,p,j,p,f,strict_ambiguity=True)
+    assert len(calls)==2
+    assert e.value.stage=="DESTINATION_DECODED"
+    assert e.value.diagnostics["total_collision_mass"]==tiny

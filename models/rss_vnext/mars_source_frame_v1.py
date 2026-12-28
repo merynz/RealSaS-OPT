@@ -227,6 +227,15 @@ def source_base_frame_scope_sha256_v1(source, frame="source"):
               source.purpose==SOURCE_PURPOSE,"CORE_SOURCE_FRAME")
         return _scope_digest("MARS_CORE_NATIVE_COORDINATE_SCOPE_V1",
                              source_scope=source.source_binding.source_scope_sha256)
+    # The corrected owner has the same material/pose addresses but a distinct
+    # authenticated replay operator. Do not reuse the old core frame witness.
+    from .mars_source_bind_moment_v1 import SourceBindMomentV1, PURPOSE as MOMENT_PURPOSE
+    if isinstance(source,SourceBindMomentV1):
+        _need(frame=="source" and source.purpose==MOMENT_PURPOSE,"MOMENT_SOURCE_FRAME")
+        b=source.source_binding
+        return _scope_digest("MARS_SOURCE_BIND_MOMENT_NATIVE_FRAME_SCOPE_V1",
+                             source_scope=b.source_scope_sha256,
+                             moment_scope=b.moment_scope_sha256)
     # Import lazily so the pure geometry primitive has no dependency on
     # typed operator loading, and neither source owner depends on this view.
     from .mars_typed_source_operator_v1 import MarsTypedSourceOperatorV1
@@ -332,9 +341,16 @@ class SourceCoordinateViewV1:
         self.require_frame_scope(frame_scope_sha256)
         return self.similarity.replay_local_deltas(self._core().local_motion_packet.delta_local)
 
-    def posed_vertices(self,pose_index,*,frame_scope_sha256,pose_scope_sha256=None):
+    def posed_vertices(self,pose_index,*,frame_scope_sha256,pose_scope_sha256=None,
+                       moment_scope_sha256=None):
         self.require_frame_scope(frame_scope_sha256)
         src=self.source
+        from .mars_source_bind_moment_v1 import SourceBindMomentV1
+        if isinstance(src,SourceBindMomentV1):
+            y=src.posed_vertices(pose_index,moment_scope_sha256=moment_scope_sha256,
+                                 pose_scope_sha256=pose_scope_sha256)
+            return self.similarity.points(y)
+        _need(moment_scope_sha256 is None,"UNEXPECTED_MOMENT_SCOPE")
         if isinstance(src,MarsSourceCoreV1):
             y=src.posed_vertices(pose_index,pose_scope_sha256=pose_scope_sha256)
         else:
@@ -345,11 +361,18 @@ class SourceCoordinateViewV1:
 
     def surface_points(self,face_ids,barycentric,*,pose_index=None,
                        frame_scope_sha256,face_corner_scope_sha256=None,
-                       pose_scope_sha256=None):
+                       pose_scope_sha256=None,moment_scope_sha256=None):
         self.require_frame_scope(frame_scope_sha256)
         src=self.source
         kw=dict(pose_index=pose_index,face_corner_scope_sha256=face_corner_scope_sha256,
                 pose_scope_sha256=pose_scope_sha256)
+        from .mars_source_bind_moment_v1 import SourceBindMomentV1
+        if isinstance(src,SourceBindMomentV1):
+            # Corner-first correction occurs in native source gauge; only
+            # final material points are transported. Explicit pose required.
+            return self.similarity.points(src.surface_points(
+                face_ids,barycentric,moment_scope_sha256=moment_scope_sha256,**kw))
+        _need(moment_scope_sha256 is None,"UNEXPECTED_MOMENT_SCOPE")
         if not isinstance(src,MarsSourceCoreV1):
             kw.update(frame=self.base_frame,frame_scope_sha256=self.base_frame_scope_sha256)
         return self.similarity.points(src.surface_points(face_ids,barycentric,**kw))

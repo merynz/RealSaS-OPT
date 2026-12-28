@@ -40,6 +40,41 @@ def _sample(keys, values, t, interpolation, rotation):
     return out
 
 
+def validated_native_trs_tracks_v8(g, clip, nodes, times, *, max_key_rows=1_000_000):
+    """Exact old source-TRS channel/range checks, no source authority."""
+    n=len(nodes)
+    _need(not clip.get("extensions") and clip.get("channels"), "ANIMATION_CLIP_HOLD")
+    tracks={}; rows=0; lo=float("inf"); hi=-float("inf")
+    for ch in clip["channels"]:
+        target=ch["target"]; k=target.get("node"); kind=target.get("path")
+        _need(not ch.get("extensions") and not target.get("extensions")
+              and type(k) is int and 0<=k<n and kind in ("translation","rotation","scale")
+              and "matrix" not in nodes[k] and (k,kind) not in tracks, "ANIMATION_CHANNEL_HOLD")
+        sid=ch["sampler"]
+        _need(type(sid) is int and 0<=sid<len(clip["samplers"]), "ANIMATION_SAMPLER_ADDRESS")
+        s=clip["samplers"][sid]; interp=s.get("interpolation","LINEAR")
+        _need(not s.get("extensions") and interp in ("LINEAR","STEP","CUBICSPLINE"),
+              "ANIMATION_INTERPOLATION_HOLD")
+        keys=_checked_accessor(g,s["input"],max_key_rows)
+        width=4 if kind=="rotation" else 3
+        values=_checked_accessor(g,s["output"],max_key_rows)
+        _need(keys.dtype==np.float32 and keys.shape[1]==1 and values.dtype==np.float32
+              and values.shape==(len(keys)*(3 if interp=="CUBICSPLINE" else 1),width),
+              "ANIMATION_ACCESSOR_DOMAIN")
+        rows+=len(keys)+len(values)
+        _need(rows<=max_key_rows, "ANIMATION_KEY_BUDGET")
+        keys=keys[:,0].astype(np.float64); values=values.astype(np.float64)
+        _need(keys[0]>=0 and np.all(np.diff(keys)>0), "ANIMATION_KEY_ORDER")
+        if interp=="CUBICSPLINE": values=values.reshape(len(keys),3,width)
+        if kind=="rotation":
+            q=values[:,1] if interp=="CUBICSPLINE" else values
+            _need(np.all(abs(np.linalg.norm(q,axis=1)-1)<1e-5), "ANIMATION_KEY_QUATERNION")
+        tracks[k,kind]=(keys,values,interp)
+        lo=min(lo,float(keys[0])); hi=max(hi,float(keys[-1]))
+    _need(times[0]>=lo and times[-1]<=hi, "ANIMATION_CLIP_TIME_HOLD")
+    return tracks
+
+
 def evaluate_native_gltf_animation_v8(source, *, raw_candidate, clip_index, times,
         max_bytes=512*1024**2, max_key_rows=1_000_000, max_matrix_values=8_000_000):
     """Return exact source node-world and palette action candidates (FP64)."""
@@ -76,35 +111,7 @@ def evaluate_native_gltf_animation_v8(source, *, raw_candidate, clip_index, time
         clips=d.get("animations",[])
         _need(type(clip_index) is int and 0<=clip_index<len(clips), "ANIMATION_CLIP_ADDRESS")
         clip=clips[clip_index]
-        _need(not clip.get("extensions") and clip.get("channels"), "ANIMATION_CLIP_HOLD")
-        tracks={}; rows=0; lo=float("inf"); hi=-float("inf")
-        for ch in clip["channels"]:
-            target=ch["target"]; k=target.get("node"); kind=target.get("path")
-            _need(not ch.get("extensions") and not target.get("extensions")
-                  and type(k) is int and 0<=k<n and kind in ("translation","rotation","scale")
-                  and "matrix" not in nodes[k] and (k,kind) not in tracks, "ANIMATION_CHANNEL_HOLD")
-            sid=ch["sampler"]
-            _need(type(sid) is int and 0<=sid<len(clip["samplers"]), "ANIMATION_SAMPLER_ADDRESS")
-            s=clip["samplers"][sid]; interp=s.get("interpolation","LINEAR")
-            _need(not s.get("extensions") and interp in ("LINEAR","STEP","CUBICSPLINE"),
-                  "ANIMATION_INTERPOLATION_HOLD")
-            keys=_checked_accessor(g,s["input"],max_key_rows)
-            width=4 if kind=="rotation" else 3
-            values=_checked_accessor(g,s["output"],max_key_rows)
-            _need(keys.dtype==np.float32 and keys.shape[1]==1 and values.dtype==np.float32
-                  and values.shape==(len(keys)*(3 if interp=="CUBICSPLINE" else 1),width),
-                  "ANIMATION_ACCESSOR_DOMAIN")
-            rows+=len(keys)+len(values)
-            _need(rows<=max_key_rows, "ANIMATION_KEY_BUDGET")
-            keys=keys[:,0].astype(np.float64); values=values.astype(np.float64)
-            _need(keys[0]>=0 and np.all(np.diff(keys)>0), "ANIMATION_KEY_ORDER")
-            if interp=="CUBICSPLINE": values=values.reshape(len(keys),3,width)
-            if kind=="rotation":
-                q=values[:,1] if interp=="CUBICSPLINE" else values
-                _need(np.all(abs(np.linalg.norm(q,axis=1)-1)<1e-5), "ANIMATION_KEY_QUATERNION")
-            tracks[k,kind]=(keys,values,interp)
-            lo=min(lo,float(keys[0])); hi=max(hi,float(keys[-1]))
-        _need(times[0]>=lo and times[-1]<=hi, "ANIMATION_CLIP_TIME_HOLD")
+        tracks=validated_native_trs_tracks_v8(g, clip, nodes, times, max_key_rows=max_key_rows)
         worlds=np.empty((len(times),n,4,4),np.float64)
         for i,t in enumerate(times):
             local=original_local.copy()

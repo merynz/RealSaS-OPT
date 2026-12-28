@@ -70,7 +70,7 @@ def pinned_native_gltf_snapshot_v8(source,*,source_sha256,dependencies,max_bytes
         yield target,doc
 
 
-def _local(n):
+def _local(n, *, allow_finite_singular=False):
     if "matrix" in n:
         _need(not any(k in n for k in ("translation","rotation","scale")),"NODE_TRS_AMBIGUOUS")
         a=np.asarray(n["matrix"],dtype=np.float64).reshape(4,4).T
@@ -79,7 +79,7 @@ def _local(n):
         _need(q.shape==(4,) and abs(np.linalg.norm(q)-1)<1e-5,"NODE_QUATERNION")
         a=np.eye(4);a[:3,:3]=Rotation.from_quat(q).as_matrix()@np.diag(n.get("scale",[1,1,1]))
         a[:3,3]=n.get("translation",[0,0,0])
-    _need(np.isfinite(a).all() and np.array_equal(a[3],[0,0,0,1]) and abs(np.linalg.det(a[:3,:3]))>1e-12,"NODE_AFFINE")
+    _need(np.isfinite(a).all() and np.array_equal(a[3],[0,0,0,1]) and (allow_finite_singular is True or abs(np.linalg.det(a[:3,:3]))>1e-12),"NODE_AFFINE")
     return a
 
 

@@ -40,10 +40,10 @@ def _sample(keys, values, t, interpolation, rotation):
     return out
 
 
-def validated_native_trs_tracks_v8(g, clip, nodes, times, *, max_key_rows=1_000_000):
+def validated_native_trs_tracks_v8(g, clip, nodes, times, *, max_key_rows=1_000_000, enforce_trs_hull=True):
     """Exact old source-TRS channel/range checks, no source authority."""
     n=len(nodes)
-    _need(not clip.get("extensions") and clip.get("channels"), "ANIMATION_CLIP_HOLD")
+    _need(not clip.get("extensions") and (clip.get("channels") or enforce_trs_hull is False), "ANIMATION_CLIP_HOLD")
     tracks={}; rows=0; lo=float("inf"); hi=-float("inf")
     for ch in clip["channels"]:
         target=ch["target"]; k=target.get("node"); kind=target.get("path")
@@ -71,7 +71,8 @@ def validated_native_trs_tracks_v8(g, clip, nodes, times, *, max_key_rows=1_000_
             _need(np.all(abs(np.linalg.norm(q,axis=1)-1)<1e-5), "ANIMATION_KEY_QUATERNION")
         tracks[k,kind]=(keys,values,interp)
         lo=min(lo,float(keys[0])); hi=max(hi,float(keys[-1]))
-    _need(times[0]>=lo and times[-1]<=hi, "ANIMATION_CLIP_TIME_HOLD")
+    if enforce_trs_hull:
+        _need(times[0]>=lo and times[-1]<=hi, "ANIMATION_CLIP_TIME_HOLD")
     return tracks
 
 

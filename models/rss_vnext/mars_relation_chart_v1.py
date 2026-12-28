@@ -284,15 +284,90 @@ def load_source_relation_chart_v1(core_root,source):
     return SourceRelationReadoutV1(_immutable(Z),_immutable(B),_immutable(W),fit,diag,pin,
         rec["files"]["M.npz"]["sha256"],rec["files"]["A.npz"]["sha256"],fs,bpin,ppin)
 
+class RelationTransportAmbiguityHold(ValueError):
+    """Exact duplicate atom ambiguity in an optional strict transport.
+
+    The stage and collision diagnostics refer to chart row addresses, not
+    source-native IDs. This is a HOLD, not an automatic tie repair.
+    """
+
+    def __init__(self, stage, diagnostics):
+        self.stage = stage
+        self.diagnostics = diagnostics
+        super().__init__("MARS_R64_TRANSPORT_AMBIGUITY_HOLD:" + stage)
+
+
+def relation_atom_collision_diagnostics_v1(B,W):
+    """Exact numerical atom-equality classes and their assigned W mass.
+
+    Equality is componentwise equality in the same finite float64 atom
+    domain used by encode/decode. Signed zeros compare equal; no approximate
+    tolerance, clustering, or nearest-neighbor equivalence is used.
+
+    Active means strictly positive mass in the supplied W, even if tiny.
+    For approximate decoded W a positive value can be numerical leakage;
+    we conservatively flag it rather than invent a cutoff. Zero decoded
+    mass is not a certificate that the true class is inactive, nor does
+    absence of duplicates prove global chart injectivity.
+    """
+    b=_atoms(B)
+    w=_array(W,kind="f")
+    _check(w.ndim==2 and w.shape[1]==len(b) and 0<len(w)<=MAX_VERTICES
+           and w.size<=MAX_DENSE_WEIGHTS and w.shape[0]*64<=MAX_CHART_VALUES,
+           "WEIGHT_SHAPE")
+    _check(np.all(w>=0) and np.max(abs(w.sum(1,dtype=np.float64)-1))<=1e-6,
+           "WEIGHT_SIMPLEX")
+    _,inverse,counts=np.unique(b,axis=0,return_inverse=True,return_counts=True)
+    # Deterministic row-ordered classes. A class is only a group of equal
+    # descriptors, never permission to merge joint occurrences.
+    classes=sorted((np.flatnonzero(inverse==i).tolist()
+                    for i in np.flatnonzero(counts>1)),key=lambda ids:ids[0])
+    row_mass=np.zeros(len(w),dtype=np.float64)
+    active=np.zeros(len(w),dtype=bool)
+    details=[]
+    for ids in classes:
+        mass=np.zeros(len(w),dtype=np.float64)
+        present=np.zeros(len(w),dtype=bool)
+        for i in ids:
+            mass+=w[:,i]
+            present|=w[:,i]>0
+        row_mass+=mass
+        active|=present
+        details.append(dict(atom_rows=ids,active_weight_rows=int(present.sum()),
+                            total_collision_mass=float(mass.sum()),
+                            max_row_collision_mass=float(mass.max())))
+    return dict(equality="EXACT_NUMERICAL_ATOM_ROWS",active_rule="W_STRICTLY_POSITIVE",
+                weight_rows=len(w),atom_rows=len(b),collision_class_count=len(classes),
+                colliding_atom_count=sum(map(len,classes)),
+                active_collision_class_count=sum(d["active_weight_rows"]>0 for d in details),
+                active_collision_weight_rows=int(active.sum()),
+                total_collision_mass=float(row_mass.sum()),
+                max_row_collision_mass=float(row_mass.max()),
+                classes=details,global_injectivity_certificate=False,
+                exact_weight_authority=False)
+
+
+def _hold_active_collision(stage, diagnostics):
+    if diagnostics["active_collision_weight_rows"]:
+        raise RelationTransportAmbiguityHold(stage, diagnostics)
+
+
 def transport_relation_chart_v1(Z,joints,parent,new_joints,new_parent,fit,*,destination_to_source=None,
-                                quantize_fp16=False):
+                                quantize_fp16=False,strict_ambiguity=False):
     """A-dependent chart transport from the decoded current W, no target W.
 
     Only unchanged graph occurrence topology, or explicit exact permutation,
     is admitted. No inferred graph correspondence, insertion or deletion.
     Keep current continuous weights across repeated coordinate edits rather
     than repeatedly quantizing; FP16 is explicit for R373 historical replay.
+
+    strict_ambiguity=True refuses active exact duplicate atom classes in
+    the approximate source readout, destination W before re-encoding, or
+    destination readout. It does not establish unique inversion, true
+    support, source authority, or safety against near-equal atoms and other
+    rank deficiencies. Default approximate return remains unchanged.
     """
+    _check(type(strict_ambiguity) is bool,"STRICT_AMBIGUITY_TYPE")
     B=build_relation_atoms_v1(joints,parent,fit)
     _,p,_=_forest(joints,parent);_,q,_=_forest(new_joints,new_parent)
     J=len(p);_check(len(q)==J,"TRANSPORT_TOPOLOGY")
@@ -302,14 +377,30 @@ def transport_relation_chart_v1(Z,joints,parent,new_joints,new_parent,fit,*,dest
     expected=np.where(p[order]>=0,inv[np.maximum(p[order],0)],-1)
     _check(np.array_equal(q,expected),"TRANSPORT_TOPOLOGY")
     cur,curdiag=decode_relation_chart_v1(Z,B,fit)
+    if strict_ambiguity:
+        source_collision=relation_atom_collision_diagnostics_v1(B,cur)
+        _hold_active_collision("SOURCE_DECODED",source_collision)
     target_atoms=build_relation_atoms_v1(new_joints,new_parent,fit)
     current_reindexed=cur[:,order]
+    if strict_ambiguity:
+        destination_input_collision=relation_atom_collision_diagnostics_v1(target_atoms,current_reindexed)
+        _hold_active_collision("DESTINATION_REINDEXED",destination_input_collision)
     z=encode_relation_chart_v1(current_reindexed,target_atoms,fit)
     if quantize_fp16:
         z=z.astype(np.float16)
         _check(np.isfinite(z).all(),"TRANSPORT_FP16")
     w,diag=decode_relation_chart_v1(z,target_atoms,fit)
-    return dict(code=z,weights=w,current_weights=current_reindexed,
+    if strict_ambiguity:
+        destination_output_collision=relation_atom_collision_diagnostics_v1(target_atoms,w)
+        _hold_active_collision("DESTINATION_DECODED",destination_output_collision)
+    out=dict(code=z,weights=w,current_weights=current_reindexed,
                 diagnostics=diag,current_diagnostics=curdiag,
                 WTV_from_current=float(.5*np.abs(w-current_reindexed).sum(1).mean()),
                 exact_weight_authority=False)
+    if strict_ambiguity:
+        out["ambiguity_diagnostics"]=dict(source_decoded=source_collision,
+            destination_reindexed=destination_input_collision,
+            destination_decoded=destination_output_collision,
+            exact_duplicate_active_check_passed=True,
+            global_injectivity_certificate=False,exact_weight_authority=False)
+    return out

@@ -80,7 +80,7 @@ class EncodedMaterialOccurrences:
 
 
 def encode_material_occurrences_v1(
-    vertices: np.ndarray, faces: np.ndarray, *, bits: int = 8,
+    vertices: np.ndarray, faces: np.ndarray, *, bits: int = 8, required_escape_rows=None,
 ) -> EncodedMaterialOccurrences:
     """Build the deterministic, precision-guarded material occurrence chart.
 
@@ -102,6 +102,15 @@ def encode_material_occurrences_v1(
     collision, unexpected degeneracy, >5-degree normal change or >10% doubled
     area change remains. A non-convergent input fails closed.
 
+    Optional required_escape_rows is a unique 1D integer NumPy array of
+    original material occurrence row addresses, explicitly selected by the
+    caller. First run the unchanged default closure; then promote each
+    requested whole exact coordinate class and re-run the same global
+    collision/face guards. None or empty integer array preserves default
+    packet and diagnostics. All original face rows/corners and stored cell
+    and offset addresses remain unchanged. Exact escapes are only FP32 source
+    values, not higher precision source truth or motion qualification.
+
     Caller chooses Q8/Q10. The chart's geometric guards do not by themselves
     certify combined mechanical replay or global generalization.
     """
@@ -112,6 +121,14 @@ def encode_material_occurrences_v1(
         vertices.shape[1] == 3 and 0 < len(vertices) <= MAX_VERTICES,
         "VERTEX_FP32_DOMAIN",
     )
+    request = None
+    if required_escape_rows is not None:
+        rows = required_escape_rows
+        _require(isinstance(rows, np.ndarray) and rows.dtype.kind in "iu" and
+                 rows.ndim == 1 and len(rows) <= len(vertices) and
+                 np.all((rows >= 0) & (rows < len(vertices))) and
+                 len(np.unique(rows)) == len(rows), "REQUIRED_ESCAPE_ROWS")
+        request = np.sort(rows.astype(np.int64))
     _require(np.isfinite(vertices).all() and
              np.all((vertices >= -.5) & (vertices <= .5)), "VERTEX_RANGE")
     _require(isinstance(faces, np.ndarray) and faces.dtype.kind in "iu" and
@@ -165,41 +182,56 @@ def encode_material_occurrences_v1(
     first_collisions = first_bad = 0
     normal_min_cos = np.cos(np.deg2rad(_MAX_NORMAL_ANGLE_DEG))
 
-    for it in range(_MAX_PRECISION_ITERATIONS):
-        Y[keep] = X[keep]
-        _, ic, counts = np.unique(Y, axis=0, return_inverse=True, return_counts=True)
-        collision = counts[ic.reshape(-1)] > 1
-        prev = int(keep.sum())
-        keep[collision] = True
-        bad_count = new_degenerate = 0
-        max_relative_area = max_normal_angle = 0.
-        degenerate_exact = True
-        for rows, corners, cross, area in face_blocks():
-            d = deg[rows]
-            ff = Y[inverse[corners]]
-            cr = np.cross(ff[:, 1] - ff[:, 0], ff[:, 2] - ff[:, 0])
-            ar = np.linalg.norm(cr, axis=1)
-            cos = (cr * cross).sum(axis=1) / np.maximum(ar * area, 1e-60)
-            bad = (~d) & ((ar <= _DEGENERATE_AREA2) | (cos < normal_min_cos) |
-                           (abs(ar - area) > _MAX_RELATIVE_AREA2 * area))
-            bad |= d & (ar > _DEGENERATE_AREA2)
-            bad_count += int(bad.sum())
-            new_degenerate += int(((ar <= _DEGENERATE_AREA2) & ~d).sum())
-            keep[inverse[corners[bad].ravel()]] = True
-            degenerate_exact &= np.array_equal(ff[d], x[corners[d]])
-            if (~d).any():
-                rel_area = abs(ar[~d] - area[~d]) / area[~d]
-                angles = np.degrees(np.arccos(np.clip(cos[~d], -1., 1.)))
-                max_relative_area = max(max_relative_area, float(rel_area.max()))
-                max_normal_angle = max(max_normal_angle, float(angles.max()))
-        if it == 0:
-            first_collisions = int(collision.sum())
-            first_bad = bad_count
-        if not collision.any() and bad_count == 0:
-            break
-        _require(int(keep.sum()) > prev, "PRECISION_CLOSURE_STALLED")
-    else:
-        raise ValueError("MARS_M_ENCODER_PRECISION_CLOSURE_LIMIT")
+    # Default phase first, unchanged even if a caller later requests escapes.
+    # Both phases are monotone, bounded by the existing per-phase closure cap.
+    # Retaining the first snapshot diagnostics avoids hiding default errors
+    # behind caller precision requests.
+    phases = (None, request) if request is not None and len(request) else (None,)
+    iteration_count = 0
+    for phase in phases:
+        if phase is not None:
+            mandatory = keep.copy()
+            keep[inverse[phase]] = True
+        for it in range(_MAX_PRECISION_ITERATIONS):
+            Y[keep] = X[keep]
+            _, ic, counts = np.unique(Y, axis=0, return_inverse=True, return_counts=True)
+            collision = counts[ic.reshape(-1)] > 1
+            prev = int(keep.sum())
+            keep[collision] = True
+            bad_count = new_degenerate = 0
+            max_relative_area = max_normal_angle = 0.
+            degenerate_exact = True
+            for rows, corners, cross, area in face_blocks():
+                d = deg[rows]
+                ff = Y[inverse[corners]]
+                cr = np.cross(ff[:, 1] - ff[:, 0], ff[:, 2] - ff[:, 0])
+                ar = np.linalg.norm(cr, axis=1)
+                cos = (cr * cross).sum(axis=1) / np.maximum(ar * area, 1e-60)
+                bad = (~d) & ((ar <= _DEGENERATE_AREA2) | (cos < normal_min_cos) |
+                               (abs(ar - area) > _MAX_RELATIVE_AREA2 * area))
+                bad |= d & (ar > _DEGENERATE_AREA2)
+                bad_count += int(bad.sum())
+                new_degenerate += int(((ar <= _DEGENERATE_AREA2) & ~d).sum())
+                keep[inverse[corners[bad].ravel()]] = True
+                degenerate_exact &= np.array_equal(ff[d], x[corners[d]])
+                if (~d).any():
+                    rel_area = abs(ar[~d] - area[~d]) / area[~d]
+                    angles = np.degrees(np.arccos(np.clip(cos[~d], -1., 1.)))
+                    max_relative_area = max(max_relative_area, float(rel_area.max()))
+                    max_normal_angle = max(max_normal_angle, float(angles.max()))
+            if it == 0 and phase is None:
+                first_collisions = int(collision.sum())
+                first_bad = bad_count
+            if not collision.any() and bad_count == 0:
+                break
+            _require(int(keep.sum()) > prev, "PRECISION_CLOSURE_STALLED")
+        else:
+            raise ValueError("MARS_M_ENCODER_PRECISION_CLOSURE_LIMIT")
+
+        iteration_count += it + 1
+        if phase is not None:
+            _require(np.all(keep[mandatory]) and np.all(keep[inverse[phase]]),
+                     "REQUIRED_ESCAPE_CLOSURE")
 
     occurrence_keep = keep[inverse]
     escape_rows = np.flatnonzero(occurrence_keep).astype(np.uint32)
@@ -224,7 +256,7 @@ def encode_material_occurrences_v1(
         escape_rows=len(escape_rows), initial_new_collision_classes=first_collisions,
         initial_bad_faces=first_bad, source_degenerate=int(deg.sum()),
         new_degenerate=new_degenerate,
-        iterations=it+1,
+        iterations=iteration_count,
         max_normal_angle=max_normal_angle,
         max_relative_area=max_relative_area,
         max_position_error=float(np.linalg.norm(decoded - x, axis=1).max()),

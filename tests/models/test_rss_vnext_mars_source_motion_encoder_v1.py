@@ -193,3 +193,89 @@ def test_resource_budget_fail_closed(monkeypatch):
     delta,x,p,kw=fixture();monkeypatch.setattr(mod,'MAX_MOTION_JOINT_STATES',10)
     with pytest.raises(ValueError,match='SAMPLED_AFFINE_DOMAIN'):
         encode_source_local_deltas_v1(delta,**kw)
+
+
+def escape_fixture(bits=8):
+    # Two separate non-grid pivots, with two genuine coincident occurrences,
+    # and two default-forced collision rows far from the requested class.
+    x=np.array([[.001,0,0],[.00100001,0,0],[.031237,0,0],[.031237,0,0],
+                [.087618,0,0]],np.float32)
+    p=np.array([-1,0,0,2,2],np.int32);ids=np.array([5,8,2,9,6],np.int64)
+    role=np.full(len(x),-1,np.int8)
+    default=encode_source_articulation_v1(x,p,ids,role,bits=bits).articulation
+    explicit=encode_source_articulation_v1(x,p,ids,role,bits=bits,
+                      required_escape_rows=np.array([3,4],np.uint16)).articulation
+    delta=np.broadcast_to(np.eye(4)[:3],(2,len(x),3,4)).copy()
+    delta[1,2,0,0]=20000. # high gain amplifies reference pivot error
+    delta[1,4,0,0]=12000.
+    raw=decode_local_motion(delta,x,p)
+    L=local_affines(delta,x,p)
+    kw=dict(source_node_ids=ids,source_parent=p,pose_ids=np.array(['ref','held']),
+            reference_index=0,train_pose=np.array([0],np.int32),held_pose=np.array([1],np.int32))
+    return x,p,default,explicit,delta,raw,L,kw
+
+
+@pytest.mark.parametrize("bits",[8,10])
+def test_explicit_raw_pivot_binding_and_high_gain_dual_query(bits):
+    x,p,default,explicit,delta,raw,L,kw=escape_fixture(bits)
+    assert not np.array_equal(default.coordinates.decode(),x)
+    np.testing.assert_array_equal(explicit.coordinates.decode(),x)
+    def evaluate(kind, A):
+        out=kind(raw if kind is encode_source_skin_matrix_oracle_v1 else L,
+                 articulation=A,raw_source_pivots=x,**kw)
+        np.testing.assert_allclose(out.motion.delta_local,delta.astype(np.float32),atol=1e-8)
+        return out.motion.delta_local
+    def action(T,points):return np.einsum('sjxy,jy->sjx',T[...,:3],points)+T[...,3]
+    for kind in (encode_source_skin_matrix_oracle_v1,encode_source_replay_local_affines_v1):
+        a=evaluate(kind,default);b=evaluate(kind,explicit)
+        np.testing.assert_array_equal(a,b)
+        want=action(raw,x)
+        Y=default.coordinates.decode()
+        U=decode_local_motion(a,Y,p)
+        Q=explicit.coordinates.decode()
+        V=decode_local_motion(b,Q,p)
+        assert np.max(abs(action(U,x)-want))>2/1024 # exact source reference point
+        assert np.max(abs(action(U,Y)-want))>0.    # actual decoded pivot
+        assert np.max(abs(action(V,x)-want))<1e-7
+        assert np.max(abs(action(V,Q)-want))<1e-7
+
+
+@pytest.mark.parametrize("mutation",["bad_value","missing_default","incomplete_class",
+    "wrong_cell","wrong_offset","row_dtype","unsorted","duplicate","outside","negative_zero"])
+def test_noncanonical_explicit_escape_packet_rejected(mutation):
+    from dataclasses import replace
+    x,p,default,explicit,delta,raw,L,kw=escape_fixture()
+    c=explicit.coordinates
+    r=c.escape_row.copy();v=c.escape_xyz.copy()
+    if mutation=="bad_value":v[-1,0]+=1e-6
+    elif mutation=="missing_default":r=r[1:];v=v[1:]
+    elif mutation=="incomplete_class":r=np.delete(r,2);v=np.delete(v,2,axis=0)
+    elif mutation=="wrong_cell":
+        cell=c.cell.copy();cell[-1,0]+=1;c=replace(c,cell=cell)
+    elif mutation=="wrong_offset":
+        offset=c.offset.copy();offset[-1,0]+=1;c=replace(c,offset=offset)
+    elif mutation=="row_dtype":r=r.astype(np.int64)
+    elif mutation=="unsorted":r=r[::-1];v=v[::-1]
+    elif mutation=="duplicate":r[1]=r[0];v[1]=v[0]
+    elif mutation=="outside":r[-1]=len(x)
+    elif mutation=="negative_zero":v[-1,1]=-0.
+    bad=replace(explicit,coordinates=replace(c,escape_row=r,escape_xyz=v))
+    for kind in (encode_source_skin_matrix_oracle_v1,encode_source_replay_local_affines_v1):
+        with pytest.raises(ValueError):
+            kind(raw if kind is encode_source_skin_matrix_oracle_v1 else L,
+                 articulation=bad,raw_source_pivots=x,**kw)
+
+
+def test_explicit_packet_requires_original_raw_gauge_and_graph_scope():
+    x,p,default,explicit,delta,raw,L,kw=escape_fixture()
+    y=x.copy();y[-1,0]=np.nextafter(y[-1,0],np.float32(0))
+    assert np.array_equal(default.coordinates.cell,
+                         encode_source_articulation_v1(y,p,kw['source_node_ids'],explicit.role_candidate).articulation.coordinates.cell)
+    for kind in (encode_source_skin_matrix_oracle_v1,encode_source_replay_local_affines_v1):
+        z=raw if kind is encode_source_skin_matrix_oracle_v1 else L
+        with pytest.raises(ValueError,match='SOURCE_PIVOT_BINDING'):
+            kind(z,articulation=explicit,raw_source_pivots=y,**kw)
+        with pytest.raises(ValueError,match='SOURCE_NODE_ROW_BINDING'):
+            kind(z,articulation=explicit,raw_source_pivots=x,**dict(kw,source_node_ids=kw['source_node_ids'][::-1]))
+        with pytest.raises(ValueError,match='SOURCE_PARENT_BINDING'):
+            kind(z,articulation=explicit,raw_source_pivots=x,**dict(kw,source_parent=np.full(len(x),-1,np.int32)))

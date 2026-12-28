@@ -335,3 +335,105 @@ def test_full_typed_scene_mixed_source_contract():
     def disjoint(d):d['nodes'][0].pop('children');d['scenes'][0]['nodes'].append(1)
     neg('disjoint_palette_roots',disjoint,'SKIN_COMMON_ROOT_HOLD')
     assert len(out)==29
+
+
+def test_full_valid_typed_morph_source_contract():
+    from models.rss_vnext.mars_typed_source_operator_v1 import load_mars_typed_source_v1
+    out={}
+    def fixture(mode='CUBICSPLINE',only_morph=False,rigid=False,static=False):
+     d,buf,ids=source_doc();raw=bytearray(buf)
+     def acc(a,ty='SCALAR',ct=5126):
+      a=np.asarray(a);raw.extend(b'\0'*((-len(raw))%4));off=len(raw);b=a.tobytes();raw.extend(b);d['bufferViews'].append(dict(buffer=0,byteOffset=off,byteLength=len(b)));d['accessors'].append(dict(bufferView=len(d['bufferViews'])-1,componentType=ct,count=len(a),type=ty));return len(d['accessors'])-1
+     delta=np.array([[.2,0,0],[0,.3,0],[0,0,.4]],dtype='<f4');normal=np.ones((3,3),dtype='<f4')*.125
+     a=acc(delta,'VEC3');b=acc(normal,'VEC3');a2=acc(-delta,'VEC3')
+     p=d['meshes'][0]['primitives'][0];p['attributes']['NORMAL']=acc(np.tile(np.array([0,0,1],'<f4'),(3,1)),'VEC3');p['targets']=[{'POSITION':a},{'NORMAL':b}]
+     p2=copy.deepcopy(p);p2['targets'][0]['POSITION']=a2;d['meshes'][0]['primitives'].append(p2)
+     d['meshes'][0]['weights']=[.7,.8];d['nodes'][2]['weights']=[.2,-.1];d['nodes'][0]['scale']=[2,3,4]
+     if rigid:
+      d['nodes'][2].pop('skin');d.pop('skins');d['nodes'][2]['scale']=[2,3,4]
+      for p in d['meshes'][0]['primitives']:p['attributes'].pop('JOINTS_0');p['attributes'].pop('WEIGHTS_0')
+     times=acc(np.array([0,2],'<f4'));v0=np.array([.1,-.2],'<f4');v1=np.array([.9,.4],'<f4');out0=np.array([.5,-.3],'<f4');in1=np.array([-.2,.6],'<f4')
+     vals=np.array([[[0,0],v0,out0],[in1,v1,[0,0]]],'<f4') if mode=='CUBICSPLINE' else np.array([v0,v1],'<f4')
+     vals_id=acc(vals.reshape(-1,1));clip=d['animations'][0]
+     if only_morph:clip['channels']=[]
+     clip['samplers'].append({'input':times,'output':vals_id,'interpolation':mode});clip['channels'].append({'sampler':1,'target':{'node':2,'path':'weights'}})
+     if static:d['animations']=[]
+     d['buffers'][0]['byteLength']=len(raw)
+     return d,bytes(raw),dict(delta=delta,normal=normal,v0=v0,v1=v1,out0=out0,in1=in1,ids=ids,delta_id=a,normal_id=b,vals_id=vals_id)
+    def run_morph(d,raw,reqfunc=None,max_replay_queries=10_000_000):
+     with TemporaryDirectory() as t:
+      p=Path(t);source=source_bytes(d,raw,'GLB');f=p/'source.glb';f.write_bytes(source);origin=b'Synthetic typed source only, rights HOLD';req=request(source,origin,{});req['schema']=w.MORPH_SCENE_SCHEMA;req['clips']=[{'clip_index':0,'times_seconds':[0.,.25,.5,.75,1.,2.]}] if d['animations'] else []
+      if reqfunc:reqfunc(req)
+      rb=jsonbytes(req);r=w.build_typed_morph_source_writer_v1(f,request_bytes=rb,request_sha256=H(rb),source_origin_bytes=origin,max_bytes=200000,max_vertices=100,max_faces=100,max_replay_queries=max_replay_queries)
+      for k,v in r.items():(p/k).write_bytes(v)
+      op=load_mars_typed_source_v1(p,'synthetic',source_manifest_sha256=H(r['MANIFEST.json']),purpose=w.SOURCE_PURPOSE)
+      q=dict(np.load(p/'INDEXED_SOURCE_OPERATOR.npz',allow_pickle=False));meta=json.loads(r['RAW_AUXILIARY_SOURCE.json']);assert meta['raw_morph_defaults'][0]['default_source']=='NODE_WEIGHTS';y=np.array([op.posed_vertices(s) for s in range(len(q['source_states']))]);rec=json.loads(r['RECEIPT.json'])
+      assert not any(rec[x] for x in ('source_rights_qualified','teacher_admission','training_admission','production_admission','legal_control_claim','posed_normal_direction_evidence'))
+      return q,y,rec
+    def expected(mode,t,a):
+     if t==2:return a['v1'].astype(float)
+     if mode=='STEP':return a['v0'].astype(float)
+     u=t/2
+     if mode=='LINEAR':return (1-u)*a['v0'].astype(float)+u*a['v1'].astype(float)
+     # Independent polynomial coefficients in normalized interval, no shared _sample.
+     y0=a['v0'].astype(float);y1=a['v1'].astype(float);m0=2*a['out0'].astype(float);m1=2*a['in1'].astype(float)
+     return y0+m0*u+(3*(y1-y0)-2*m0-m1)*u*u+(2*(y0-y1)+m0+m1)*u*u*u
+    def pos(mode,only_morph=False,rigid=False,static=False):
+     d,raw,a=fixture(mode,only_morph,rigid,static);q,y,rec=run_morph(d,raw)
+     assert q['morph_control_addresses'].tolist()==[[2,0],[2,1]]
+     assert q['morph_target_addresses'].tolist()==[[2,0,0],[2,0,1],[2,1,0],[2,1,1]] and q['morph_target_control'].tolist()==[0,1,0,1]
+     assert q['morph_control_default'].tolist()==[.2,-.1]
+     assert q['morph_target_position_accessor'][1]==q['morph_target_position_accessor'][3]==-1
+     assert q['morph_target_normal_accessor'][0]==q['morph_target_normal_accessor'][2]==-1
+     coeff=np.array([np.array([.2,-.1])]+[expected(mode,float(t),a) for c,t in q['source_states'][1:]])
+     ce=float(abs(coeff-q['morph_control_coefficients']).max());assert ce<1e-14
+     # True source skin actions have common nonuniform root scale; morph must
+     # precede both weighted transforms. Explicitly calculate without typed FK.
+     S=np.array([2.,3.,4.]);J=np.array([[1,0],[1,0],[0,1]]);W=np.array([[.25,.75],[.5,.5],[1,0]])
+     X=np.array([[0,0,0],[1,0,0],[0,1,0]],float);truth=[];wrong=[]
+     for s,(c,t) in enumerate(q['source_states']):
+      dv=np.concatenate([a['delta'],-a['delta']]).astype(float)*coeff[s,0]
+      x=np.tile(X,(2,1));tchild=np.zeros(3) if c<0 or only_morph or static else np.array([.1,.2,.3],'<f4').astype(float)*np.clip((t-.25)/.5,0,1)*S
+      trans=np.zeros_like(x) if rigid else np.tile(np.sum(W*(J==1),axis=1,keepdims=True)*tchild,(2,1))
+      truth.append((x+dv)*S+trans);wrong.append(x*S+trans+dv)
+     err=float(abs(y-np.asarray(truth)).max());wrongerr=float(abs(y-np.asarray(wrong)).max())
+     assert err<1e-12 and wrongerr>.1
+     return dict(status='PASS',mode=mode,states=rec['states'],controls=rec['morph_control_count'],target_count=rec['morph_target_count'],basis_rows=rec['morph_basis_rows'],curve_count=rec['morph_curve_count'],coeff_max=ce,native_direct_max=err,wrong_post_operator_max=wrongerr,rigid=rigid,only_morph=only_morph,static=static)
+    for label,args in [('CUBIC_shared_node_two_primitives',('CUBICSPLINE',)),('LINEAR_shared_node_two_primitives',('LINEAR',)),('STEP_shared_node_two_primitives',('STEP',)),('morph_only_clip',('CUBICSPLINE',True)),('rigid_morph_before_direct',('CUBICSPLINE',True,True)),('nonzero_default_no_tracks',('LINEAR',True,False,True))]:
+     out[label]=pos(*args);print(label,out[label],flush=True)
+    def reject(label,mut,reason,reqfunc=None):
+     d,b,a=fixture();d,b=mut(d,b,a)
+     try:run_morph(d,b,reqfunc=reqfunc)
+     except ValueError as x:assert reason in str(x),(label,reason,str(x));out[label]={'status':'HOLD','reason':str(x)};print(label,out[label]);return
+     raise AssertionError('unexpected accept '+label)
+    def edit(f):
+     return lambda d,b,a:(f(d,a) or d,b)
+    # Edit raw array in place for malformed zero-W control; lengths remain exact.
+    def zero_w(d,b,a):
+     rid=a['ids']['weights'];view=d['bufferViews'][d['accessors'][rid]['bufferView']];raw=bytearray(b);off=view['byteOffset'];raw[off:off+16]=b'\0'*16;return d,bytes(raw)
+    reject('zero_W_skin_no_quarantine_fallback',zero_w,'ZERO_SUPPORT_HOLD')
+    reject('inconsistent_primitive_targets',edit(lambda d,a:d['meshes'][0]['primitives'][1]['targets'].pop() and None),'MORPH_TARGET_COUNT_HOLD')
+    reject('bad_NODE_default_shape',edit(lambda d,a:d['nodes'][2].update(weights=[.2])),'MORPH_DEFAULT_HOLD')
+    reject('bad_mesh_default_even_override',edit(lambda d,a:d['meshes'][0].update(weights=[.2])),'MORPH_DEFAULT_HOLD')
+    reject('tangent_target_unsupported',edit(lambda d,a:d['meshes'][0]['primitives'][0]['targets'][0].update(TANGENT=a['delta_id'])),'MORPH_TARGET_DOMAIN_HOLD')
+    reject('bad_basis_shape',edit(lambda d,a:d['meshes'][0]['primitives'][0]['targets'][0].update(POSITION=a['vals_id'])),'MORPH_BASIS_ACCESSOR_HOLD')
+    reject('bad_cubic_scalar_count',edit(lambda d,a:d['animations'][0]['samplers'][1].update(output=a['delta_id'])),'MORPH_CURVE_ACCESSOR_HOLD')
+    reject('duplicate_weight_channel',edit(lambda d,a:d['animations'][0]['channels'].append(copy.deepcopy(d['animations'][0]['channels'][-1]))),'ANIMATION_CHANNEL_DOMAIN_HOLD')
+    reject('weight_target_without_control',edit(lambda d,a:d['animations'][0]['channels'][-1]['target'].update(node=1)),'ANIMATION_CHANNEL_DOMAIN_HOLD')
+    reject('multi_skin',edit(lambda d,a:d['skins'].append(copy.deepcopy(d['skins'][0]))),'ONLY_ONE_STANDARD_SKIN')
+    reject('selected_faces_not_supported',edit(lambda d,a:None),'REQUEST_SCHEMA',reqfunc=lambda r:r.update(selected_face_ids=[0]))
+    reject('combined_hull_exceeded',edit(lambda d,a:None),'ANIMATION_CLIP_TIME_HOLD',reqfunc=lambda r:r['clips'][0].update(times_seconds=[0.,2.01]))
+    reject('invalid_raw_skin_skeleton_morph_profile',edit(lambda d,a:d['skins'][0].update(skeleton=999)),'SKIN_SKELETON_ANCESTOR_HOLD')
+    d,b,a=fixture()
+    try:run_morph(d,b,max_replay_queries=70)
+    except ValueError as ex:
+     assert 'MORPH_REPLAY_BUDGET_HOLD' in str(ex),str(ex);out['morph_replay_budget']={'status':'HOLD','reason':str(ex)};print('morph_replay_budget',out['morph_replay_budget'])
+    else:raise AssertionError('unbounded morph row replay')
+    reject('missing_base_normal',edit(lambda d,a:(d['meshes'][0]['primitives'][0]['attributes'].pop('NORMAL'),None)[1]),'MORPH_BASE_ATTRIBUTE_HOLD')
+    reject('animated_weight_node_matrix',edit(lambda d,a:d['nodes'][2].update(matrix=np.eye(4).reshape(-1).tolist())),'ANIMATION_CHANNEL_DOMAIN_HOLD')
+    def one_cubic_key(d,b,a):
+        q=d['animations'][0]['samplers'][1];d['accessors'][q['input']]['count']=1;d['accessors'][q['output']]['count']=6
+        return d,b
+    reject('single_cubic_key',one_cubic_key,'MORPH_PROFILE_CUBIC_KEY_COUNT_HOLD')
+    reject('active_nonmesh_node_weights',edit(lambda d,a:d['nodes'][0].update(weights=[0.])),'MORPH_DEFAULT_NODE_WITHOUT_MESH_HOLD')
+    assert len(out)==24

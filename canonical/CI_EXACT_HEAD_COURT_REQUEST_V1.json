@@ -1,6 +1,6 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "mars-typed-full-scene-source-writer-v1-20261228",
-  "purpose": "Exact-head full CPU court for opt-in full active-scene mixed native rigid and single-skin source candidate; unchanged pure request profile and existing native evaluator default; no source rights, teacher, training or production admission",
+  "request_id": "mars-typed-full-valid-native-morph-writer-v1-20261229",
+  "purpose": "Exact-head CPU court for opt-in full valid active-scene native morph source writer, preserving previous pure/mixed default paths, explicit unsupported scope HOLD, and no source rights, teacher, training or production admission",
   "admission_granted": false
 }

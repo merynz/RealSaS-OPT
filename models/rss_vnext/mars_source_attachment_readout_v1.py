@@ -78,20 +78,30 @@ class SourceDirectedResponseWitnessV1:
 
     def endpoints(self,source,pose_index,*,source_scope_sha256,
                   face_corner_scope_sha256,pose_scope_sha256,
-                  coordinate_view=None,frame_scope_sha256=None):
+                  coordinate_view=None,frame_scope_sha256=None,moment_scope_sha256=None):
         """Replay the paired material occurrences at a retained source state.
 
         An observed-state count is provenance, not a new legal control or
         event-time label. This simply queries the exact current pose packet.
         """
-        _need(isinstance(source,MarsSourceCoreV1) and source.purpose==SOURCE_PURPOSE and
-              source.source_binding is not None,"SOURCE")
+        from .mars_source_bind_moment_v1 import SourceBindMomentV1, PURPOSE as MOMENT_PURPOSE
+        corrected=isinstance(source,SourceBindMomentV1)
+        _need((corrected and source.purpose==MOMENT_PURPOSE) or
+              (isinstance(source,MarsSourceCoreV1) and source.purpose==SOURCE_PURPOSE and
+               source.source_binding is not None),"SOURCE")
         b=source.source_binding
         _need(source_scope_sha256==self.source_scope_sha256==b.source_scope_sha256 and
               face_corner_scope_sha256==self.face_corner_scope_sha256==b.face_corner_scope_sha256 and
               pose_scope_sha256==self.pose_scope_sha256==b.pose_scope_sha256,"ADDRESS_SCOPE")
+        if corrected:
+            source.require_scope(moment_scope_sha256=moment_scope_sha256,
+                                 pose_scope_sha256=pose_scope_sha256)
+            pose_count=source.pose_count
+        else:
+            _need(moment_scope_sha256 is None,"UNEXPECTED_MOMENT_SCOPE")
+            pose_count=len(source.pose_ids)
         _need(isinstance(pose_index,(int,np.integer)) and
-              not isinstance(pose_index,(bool,np.bool_)) and 0<=pose_index<len(source.pose_ids),"POSE_INDEX")
+              not isinstance(pose_index,(bool,np.bool_)) and 0<=pose_index<pose_count,"POSE_INDEX")
         if coordinate_view is not None:
             _need(isinstance(coordinate_view,SourceCoordinateViewV1) and
                   coordinate_view.source is source,"COORDINATE_VIEW_SOURCE")
@@ -102,6 +112,8 @@ class SourceDirectedResponseWitnessV1:
             return _immutable_array(np.empty((0,2,3),np.float64))
         kw=dict(pose_index=pose_index,face_corner_scope_sha256=face_corner_scope_sha256,
                 pose_scope_sha256=pose_scope_sha256)
+        if corrected:
+            kw["moment_scope_sha256"]=moment_scope_sha256
         face=self.face_rows.reshape(-1);bar=self.barycentric.reshape(-1,3)
         if coordinate_view is None:
             x=source.surface_points(face,bar,**kw)

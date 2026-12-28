@@ -215,3 +215,123 @@ def test_preflight_physical_buffer_and_glb_framing():
     m=copy.deepcopy(D);m['bufferViews'][0]['byteLength']=len(B)+1
     reject('declared_view_overread_exact_buffer',lambda:run(source_bytes(m,B,'INLINE')),'DECLARED_BUFFER_VIEW_BOUNDS_HOLD')
     assert len(out)==16
+
+
+def test_full_typed_scene_mixed_source_contract():
+    import io
+    D,B,ids=source_doc();out={}
+    def inputs(doc,raw=None,external=None,fmt='GLB',req_edit=None):
+     with TemporaryDirectory() as x:
+      p=Path(x);origin=b'Synthetic typed source-only; rights HOLD'
+      raw=source_bytes(doc,B,fmt) if raw is None else raw
+      path=p/('asset.glb' if fmt=='GLB' else 'asset.gltf');path.write_bytes(raw);deps={}
+      if external is not None:(p/'asset.bin').write_bytes(external);deps={'asset.bin':H(external)}
+      r=request(raw,origin,deps);r['schema']=w.TYPED_SCENE_SCHEMA
+      if req_edit:req_edit(r)
+      rb=jsonbytes(r)
+      return w.build_typed_scene_source_writer_v1(path,request_bytes=rb,request_sha256=H(rb),source_origin_bytes=origin,max_bytes=200000,max_vertices=4096,max_faces=4096)
+    def parse(r):
+     q=dict(np.load(io.BytesIO(r['INDEXED_SOURCE_OPERATOR.npz']),allow_pickle=False));m=json.loads(r['RAW_AUXILIARY_SOURCE.json']);rc=json.loads(r['RECEIPT.json'])
+     assert not any(rc[k] for k in ('source_rights_qualified','teacher_admission','training_admission','production_admission','legal_control_claim'))
+     assert not any(q[k].any() for k in ('role_teacher_mask','face_teacher_mask','source_skin_teacher_mask'))
+     assert rc['source_frame_status']=='HOLD_NO_VERIFIED_SOURCE_TO_MARS'
+     return q,m,rc
+    def result(n,fn):
+     try:out[n]=fn()
+     except Exception as ex:out[n]={'status':'UNEXPECTED_FAIL','error':repr(ex)};raise
+     
+    def reject(n,fn,match):
+     try:fn()
+     except ValueError as x:
+      assert match in str(x),(n,match,str(x));out[n]={'status':'HOLD','reason':str(x)};return
+     raise AssertionError('unexpected accept '+n)
+    def mixed():
+     M=copy.deepcopy(D);pr=copy.deepcopy(M['meshes'][0]['primitives'][0])
+     pr['attributes'].pop('JOINTS_0');pr['attributes'].pop('WEIGHTS_0');M['meshes'].append({'primitives':[pr]})
+     M['nodes'].append({'name':'rigid_native','mesh':1,'translation':[2,0,0]});M['nodes'][1]['children']=[3]
+     return M
+    def positive():
+     q,m,rc=parse(inputs(mixed()))
+     assert q['operator_kind'].tolist()==[0,0,0,2,2,2]
+     assert q['source_vertex_skin_id'].tolist()==[0,0,0,-1,-1,-1]
+     assert np.all(np.diff(q['source_skin_indptr'])[-3:]==0)
+     assert np.array_equal(q['source_bind_xyz'][:3],q['source_bind_xyz'][3:])
+     assert q['source_vertex_address'][:3,0].tolist()==[2]*3 and q['source_vertex_address'][3:,0].tolist()==[3]*3
+     assert rc['raw_skin_rows']==rc['raw_rigid_native_rows']==3
+     assert len(m['raw_occurrence_catalog'])==2
+     assert rc['native_replay_max_l2']<1e-12
+     return {'status':'PASS','typed_skin':3,'rigid':3,'raw_positive_entries':int(q['source_skin_indptr'][-1])}
+    result('synthetic_mixed_shared_accessors_preserve_occurrence',positive)
+    def rigid_only():
+     M=mixed();M['nodes'][2].pop('mesh');M['nodes'][2].pop('skin');M.pop('skins')
+     q,m,rc=parse(inputs(M));assert len(q['source_skin_palette'])==len(q['source_skin_columns'])==len(q['source_inverse_bind'])==0
+     assert np.all(q['operator_kind']==2) and np.all(np.diff(q['source_skin_indptr'])==0) and rc['raw_rigid_native_rows']==3
+     return {'status':'PASS','skin_slots':0,'rigid_rows':3,'states':rc['states']}
+    result('pure_rigid_zero_skin_namespace',rigid_only)
+    def singular():
+     M=mixed();M['nodes'][3]['scale']=[0,1,1]
+     # Raw authored singular rigid native parent action; source position x collapse only. No inverse/gauge.
+     q,m,rc=parse(inputs(M));assert np.all(q['source_local_states'][:,3,0,0]==0)
+     assert rc['native_replay_max_l2']<1e-12 and q['operator_kind'][-1]==2
+     return {'status':'PASS','singular_local_retained':True,'states':rc['states']}
+    result('finite_singular_native_operator',singular)
+    def dynamic():
+     M=mixed();M['animations'][0]['channels'][0]['target']['node']=3
+     q,m,rc=parse(inputs(M));assert np.array_equal(q['source_animated_local_nodes'],[3]);assert not np.array_equal(q['source_local_states'][0,3],q['source_local_states'][-1,3])
+     assert np.all(q['operator_kind'][3:]==2) and np.all(q['rigid_host_node']==-1)
+     return {'status':'PASS','dynamic_own_local_preserved':True}
+    result('dynamic_rigid_child_no_host_collapse',dynamic)
+    def inactive():
+     M=mixed();M['nodes'].append({'mesh':1,'name':'inactive'})
+     q,m,rc=parse(inputs(M));assert rc['inactive_mesh_nodes']==[4] and len(q['source_vertex_address'])==6 and len(q['source_parent'])==5
+     assert [a['node'] for a in m['raw_mesh_node_inventory'] if not a['active']]==[4]
+     return {'status':'PASS','inactive_inventory':[4],'graph_retained':5}
+    result('inactive_mesh_inventory',inactive)
+    M=mixed();M['nodes'][3]['mesh']=0;reject('rigid_with_skin_attributes',lambda:inputs(M),'RIGID_SKIN_ATTRIBUTE_AMBIGUITY_HOLD')
+    M=mixed();M['nodes'][3]['skin']=0;reject('skin_node_missing_weight_attributes',lambda:inputs(M),'RAW_SLOT_DOMAIN')
+    M=mixed();M['skins']*=2;reject('multi_skin',lambda:inputs(M),'ONLY_ONE_STANDARD_SKIN')
+    M=mixed();M['meshes'][1]['primitives'][0]['targets']=[{'POSITION':ids['pos']}];reject('morph',lambda:inputs(M),'MORPH_SCOPE_HOLD')
+    M=mixed();M['animations'][0]['channels'][0]['target']['path']='weights';reject('morph_animation',lambda:inputs(M),'ANIMATION_CHANNEL_DOMAIN_HOLD')
+    M=mixed();M['nodes'][3]['scale']=[1,1];reject('malformed_TRS',lambda:inputs(M),'NODE_TRANSFORM_DOMAIN_HOLD')
+    M=mixed();M['meshes'][1]['primitives'][0]['attributes']['_CUSTOM']=ids['pos'];reject('unsupported_attribute',lambda:inputs(M),'ATTRIBUTE_PROFILE_HOLD')
+    M=mixed();M['animations'][0]['channels']*=2;reject('duplicate_track',lambda:inputs(M),'ANIMATION_CHANNEL_DOMAIN_HOLD')
+    M=mixed();M['animations'][0]['samplers'][0]['output']=ids['pos'];reject('malformed_animation_extent',lambda:inputs(M),'ANIMATION_ACCESSOR_DOMAIN_HOLD')
+    M=mixed();reject('prior_clip_hull',lambda:inputs(M,req_edit=lambda r:r['clips'][0].update(times_seconds=[0.,.75])),'ANIMATION_CLIP_TIME_HOLD')
+    M=mixed();reject('selection_not_supported',lambda:inputs(M,req_edit=lambda r:r.update(included_mesh_nodes=[2])),'REQUEST_SCHEMA')
+    M=mixed();reject('old_schema_not_accepted_by_new_entry',lambda:inputs(M,req_edit=lambda r:r.update(schema=w.SCHEMA)),'REQUEST_SCHEMA')
+    M=mixed();reject('authority_not_supported',lambda:inputs(M,req_edit=lambda r:r.update(teacher_admission=True)),'AUTHORITY_ESCALATION')
+    # Physical budget checks unchanged. No oversized allocation.
+    M=mixed();M['buffers'][0]['uri']='asset.bin';M['buffers'] += [{'byteLength':1,'uri':'asset.bin'} for _ in range(15)]
+    raw=jsonbytes(M);external=B+b'\0'*(65536-len(B));read=[];orig=Path.read_bytes
+    def spy(p):
+     q=orig(p)
+     if p.name=='asset.bin':read.append(len(q))
+     return q
+    Path.read_bytes=spy
+    try:reject('repeated_external_overread',lambda:inputs(M,raw=raw,fmt='EXTERNAL',external=external),'SOURCE_EXTERNAL_LOGICAL_LENGTH_HOLD')
+    finally:Path.read_bytes=orig
+    assert not read;out['repeated_external_overread']['external_reads']=len(read)
+    M=mixed();M['nodes']+=[copy.deepcopy(M['nodes'][3]) for _ in range(255)];M['scenes'][0]['nodes']+=list(range(4,259));reject('scope_budget',lambda:inputs(M),'SCOPE_BUDGET_HOLD')
+    assert len(out)==20
+
+    def pos(label,skeleton=None,explicit=False):
+     d=mixed()
+     if explicit:d['skins'][0]['skeleton']=skeleton
+     q,meta,rec=parse(inputs(d));assert meta['raw_skin_skeleton']=={'present':explicit,'raw_node':skeleton if explicit else None}
+     assert rec['raw_rigid_native_rows']==3
+     out[label]={'status':'PASS','raw_skeleton':meta['raw_skin_skeleton']}
+    def neg(label,mut,reason):
+     d=mixed();mut(d)
+     try:inputs(d)
+     except ValueError as e:assert reason in str(e),(label,reason,str(e));out[label]={'status':'HOLD','reason':str(e)};return
+     raise AssertionError('unexpected PASS '+label)
+    pos('absent_preserved')
+    pos('explicit_joint_root',0,True)
+    # Ancestor above common palette root, in selected source graph.
+    d=mixed();d['nodes'].append({'children':[0],'name':'raw_superroot'});d['scenes'][0]['nodes']=[4,2];d['skins'][0]['skeleton']=4
+    q,m,r=parse(inputs(d));assert m['raw_skin_skeleton']=={'present':True,'raw_node':4};out['explicit_ancestor_above_joint_root']={'status':'PASS','raw_skeleton':m['raw_skin_skeleton']}
+    for label,v in [('unrelated_rigid',3),('outside',999),('bool',False),('null',None),('descendant_not_all',1)]:
+     neg(label,lambda d,v=v:d['skins'][0].update(skeleton=v),'SKIN_SKELETON_ANCESTOR_HOLD')
+    def disjoint(d):d['nodes'][0].pop('children');d['scenes'][0]['nodes'].append(1)
+    neg('disjoint_palette_roots',disjoint,'SKIN_COMMON_ROOT_HOLD')
+    assert len(out)==29

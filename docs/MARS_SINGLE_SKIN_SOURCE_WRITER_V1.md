@@ -19,3 +19,52 @@ This narrow pure-core profile requires each external buffer's authenticated phys
 ## Invocation
 
 Call `build_source_only_writer_v1(source, request_bytes=..., request_sha256=..., source_origin_bytes=...)` with the authenticated source path and explicit pinned byte request. Optional caller limits are bounded by fixed hard caps and cannot widen this supported source profile. It returns a mapping of artifact names to bytes for caller-controlled private storage. The current typed source owner must independently verify the exported manifest hash before readback. A successful return certifies this bounded source replay only; never infer source rights or a training admission from it.
+
+## Opt-in full typed scene source replay
+
+The separate `build_typed_scene_source_writer_v1` entry accepts an explicit
+`MARS_TYPED_SCENE_SOURCE_WRITE_REQUEST_V1` schema with the same source-only
+request fields. It includes every original indexed triangle occurrence in the
+explicitly selected active scene, with zero or one standard skin. It does not
+accept an arbitrary subset, multiple skins, morph targets/weight animations,
+unrecognized vertex attribute lanes, or rigid occurrences with skin attribute
+lanes. The original pure entry and request schema retain their prior limits
+and semantics.
+
+Mixed scenes preserve independent row addresses `(raw node, primitive,
+source vertex index)` even when two mesh occurrences use the same POSITION
+accessor. Skinned rows use the supplied raw positive-slot coefficients and
+the one explicit source palette/IBM. Rigid rows use native operator tag 2
+and the exact raw mesh-node transform; they have empty skin CSR intervals,
+skin ID -1, and no inferred host. A rigid-only scene can have an empty skin
+palette. The full raw graph and inactive mesh inventory are retained, not
+reinterpreted as active scene geometry.
+
+The mixed entry uses existing checked glTF accessors and shared strict
+TRS track validation. The existing pure evaluator continues to enforce its
+prior non-singular affine requirement. The opt-in direct typed path may retain
+finite singular source transforms without inversion or repair; this is exact
+source-position replay, not evidence of valid normal transformation,
+retargeting, canonical frame, legal DOF, or image supervision. Full graph
+extensions and out-of-scope track/attribute profiles HOLD. Every mixed clip
+must be explicitly requested with legal source times, strictly within the
+existing source key-time hull; mixed profile supports at most 128 clips,
+8 times per clip, and 257 total states including the authored default.
+Metadata, animation-key/work, source geometry and packet bounds are checked
+before decode and allocation, including the existing shared hard caps.
+
+The emitted packet is read back by the unchanged typed source v3 operator.
+Every declared sampled state must match direct raw FK and source weight
+evaluation at native vertices and corner-first material points. The receipt
+identifies the original complete active-scene occurrence catalog, raw skin
+and rigid counts, and explicitly leaves independent evaluator review
+required. No RGB render, selected-view authorization, source-origin truth,
+rights, F16, semantic, image-teacher or production authority is granted.
+
+All palette joints in the opt-in mixed profile must have a common raw
+ancestor-or-self inside the active selected scene. If the original skin
+declares a `skeleton` node, it must be an exact integer active node and a
+common ancestor-or-self of every palette joint. The raw explicit value or
+its absence is pinned in the auxiliary metadata, not inferred into a
+semantic anchor, host relation, or legal control. Unrelated rigid scene
+roots may still be present; unrelated or disconnected palette roots HOLD.

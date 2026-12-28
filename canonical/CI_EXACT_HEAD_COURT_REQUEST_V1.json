@@ -1,6 +1,6 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "mars-source-v181-gap-directed-response-20261228",
-  "purpose": "MARS additive directed source response readback and V181 compatibility gap audit; exact-head full CPU court; no decoder payload, teacher, training or product admission",
+  "request_id": "mars-authored-frame-source-evidence-20261228",
+  "purpose": "MARS additive exact source authored frame, native graph, skin palette and observed channel inventory readback; exact-head full CPU court; no canonical rewrite, legal controls, teacher, training or product admission",
   "admission_granted": false
 }

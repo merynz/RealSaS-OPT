@@ -172,3 +172,54 @@ def test_bad_role_candidates_rejected(bad):
 def test_bad_bits_rejected(bits):
     with pytest.raises(ValueError,match='OFFSET_BITS'):
         encode_source_articulation_v1(*fixture(),bits=bits)
+
+
+@pytest.mark.parametrize("bits",[8,10])
+def test_explicit_escape_preserves_default_and_whole_source_class(bits):
+    x=arr([[.001,0,0],[.00100001,0,0],[.031237,0,0],[.031237,0,0],
+           [-.75,0,.5],[.5,0,0]])
+    p=i([-1,0,0,2,3,4]);ids=i([9,7,3,5,2,1]);role=i([-1,0,1,-1,-1,-1])
+    default=encode_source_articulation_v1(x,p,ids,role,bits=bits)
+    empty=encode_source_articulation_v1(x,p,ids,role,bits=bits,required_escape_rows=np.array([],np.uint64))
+    assert default.diagnostics==empty.diagnostics
+    for name,v in default.npz_arrays().items():
+        assert v.dtype==empty.npz_arrays()[name].dtype
+        assert v.tobytes()==empty.npz_arrays()[name].tobytes()
+    assert set(default.npz_arrays()['escape_row'])=={0,1}
+    extra=encode_source_articulation_v1(x,p,ids,role,bits=bits,required_escape_rows=i([5,3]))
+    rev=encode_source_articulation_v1(x,p,ids,role,bits=bits,required_escape_rows=i([3,5]))
+    assert extra.diagnostics==rev.diagnostics
+    for name,v in extra.npz_arrays().items():
+        assert v.tobytes()==rev.npz_arrays()[name].tobytes()
+    for name in ('cell','offset','parent','role','source_node_ids','bits'):
+        assert extra.npz_arrays()[name].tobytes()==default.npz_arrays()[name].tobytes()
+    np.testing.assert_array_equal(extra.npz_arrays()['escape_row'],[0,1,2,3,5])
+    np.testing.assert_array_equal(extra.npz_arrays()['escape_xyz'],x[[0,1,2,3,5]])
+    assert extra.diagnostics.source_zero_length_edges==1
+    assert extra.diagnostics.initial_false_coincident_pairs==default.diagnostics.initial_false_coincident_pairs
+    assert extra.diagnostics.exterior_cell_nodes==2
+    y=extra.articulation.coordinates.decode()
+    np.testing.assert_array_equal((x[:,None]==x[None,:]).all(-1),(y[:,None]==y[None,:]).all(-1))
+
+
+@pytest.mark.parametrize("bad",[
+    1,[1],np.array(1),np.array([1.]),np.array([True]),np.array([1],object),
+    i([-1]),i([5]),i([1,1]),np.array([2**64-1],np.uint64),i([[1]]),
+    np.empty(0,np.float32),
+])
+def test_invalid_explicit_escape_rows(bad):
+    with pytest.raises(ValueError,match="REQUIRED_ESCAPE_ROWS"):
+        encode_source_articulation_v1(*fixture(),required_escape_rows=bad)
+
+
+def test_explicit_selector_keeps_external_court_and_snapshots_request():
+    args=fixture();request=i([4]);calls=[]
+    def court(a):
+        assert 4 in a.npz_arrays()['escape_row']
+        calls.append(a.bits)
+        request[0]=3  # callback must not change the second bit-depth request
+        return a.bits==10
+    a=select_source_articulation_precision_v1(*args,qualify=court,required_escape_rows=request)
+    assert calls==[8,10] and 4 in a.npz_arrays()['escape_row'] and 3 not in a.npz_arrays()['escape_row']
+    with pytest.raises(ValueError,match='MECHANICAL_COURT_HOLD'):
+        select_source_articulation_precision_v1(*args,qualify=lambda a:False,required_escape_rows=i([4]))

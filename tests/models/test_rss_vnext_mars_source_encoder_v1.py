@@ -174,3 +174,110 @@ def test_face_resource_bound_fail_closed(monkeypatch):
     monkeypatch.setattr(encoder,"MAX_MATERIAL_FACES",1)
     with pytest.raises(ValueError,match="FACE_DOMAIN"):
         encode_material_occurrences_v1(array([[0,0,0]]),face([[0,0,0],[0,0,0]]))
+
+
+@pytest.mark.parametrize("bits",[8,10])
+def test_explicit_escape_default_parity_and_raw_signed_zero_class(bits):
+    tiny=np.nextafter(np.float32(0),np.float32(-1))
+    x=array([[tiny,0,.5],[0,0,.5],[.123456,-0.,.03456],[.123456,0.,.03456],
+             [-.5,.5,0],[.49999997,-.49999997,.032]])
+    f=face([])
+    a=encode_material_occurrences_v1(x,f,bits=bits)
+    b=encode_material_occurrences_v1(x,f,bits=bits,required_escape_rows=np.empty(0,np.uint64))
+    assert a.diagnostics==b.diagnostics
+    for name,v in a.npz_arrays().items():
+        assert v.dtype==b.npz_arrays()[name].dtype and v.tobytes()==b.npz_arrays()[name].tobytes()
+    np.testing.assert_array_equal(a.npz_arrays()['escape_row'],[0,1])
+    e=encode_material_occurrences_v1(x,f,bits=bits,required_escape_rows=np.array([5,3,4],np.uint32))
+    e2=encode_material_occurrences_v1(x,f,bits=bits,required_escape_rows=np.array([4,3,5],np.int64))
+    assert e.diagnostics==e2.diagnostics
+    for name,v in e.npz_arrays().items():assert v.tobytes()==e2.npz_arrays()[name].tobytes()
+    p=e.npz_arrays()
+    np.testing.assert_array_equal(p['escape_row'],np.arange(len(x)))
+    assert p['escape_xyz'].tobytes()==x.tobytes() # each signed zero retained, no welding
+    assert np.signbit(p['escape_xyz'][2,1]) and not np.signbit(p['escape_xyz'][3,1])
+    np.testing.assert_array_equal(p['cell'],a.npz_arrays()['cell'])
+    np.testing.assert_array_equal(p['offset'],a.npz_arrays()['offset'])
+    assert p['cell'][0,0]==31 and p['cell'][4,1]==63 and p['offset'][4,1]==2**bits-1
+    decoded=decode_occurrence_coordinates(p['cell'],p['offset'],bits,p['escape_row'],p['escape_xyz'],material=True)
+    np.testing.assert_array_equal(decoded,x.astype(float))
+    assert len(np.unique(decoded,axis=0))==len(np.unique(x,axis=0))
+    assert e.diagnostics.initial_new_collision_classes==a.diagnostics.initial_new_collision_classes==2
+    assert e.diagnostics.initial_bad_faces==a.diagnostics.initial_bad_faces
+    assert e.diagnostics.escape_classes==len(np.unique(x,axis=0))
+
+
+@pytest.mark.parametrize("bits,x0",[
+    (8,[[.0024171036202460527,.0048342072404921055,0],
+        [2.1685136744054034e-05,-1.803143459255807e-05,0],
+        [.01564803533256054,.03126106038689613,0]]),
+    (10,[[.0032581640407443047,.006516328081488609,0],
+         [6.083868811401771e-06,-2.783480795187643e-06,0],
+         [.01562962681055069,.031248819082975388,0]])])
+def test_requested_exact_corner_can_collapse_valid_default_face_reclosure(bits,x0):
+    # All default coordinates pass. Restoring only row0 makes it lie exactly
+    # on the line through the two other quantized vertices: degeneracy.
+    # The second full closure must restore the other corners and their
+    # exact position classes as well, including the extra occurrence row.
+    x=array(x0+[x0[1]])
+    f=face([[0,1,2],[0,3,2]])
+    a=encode_material_occurrences_v1(x,f,bits=bits)
+    assert a.diagnostics.escape_rows==0 and a.diagnostics.initial_bad_faces==0
+    q=a.material.coordinates.decode().copy();q[0]=x[0]
+    assert np.linalg.norm(np.cross(q[1]-q[0],q[2]-q[0]))==0.
+    e=encode_material_occurrences_v1(x,f,bits=bits,required_escape_rows=np.array([0]))
+    np.testing.assert_array_equal(e.npz_arrays()['escape_row'],[0,1,2,3])
+    np.testing.assert_array_equal(e.npz_arrays()['faces'],f)
+    assert e.npz_arrays()['cell'].tobytes()==a.npz_arrays()['cell'].tobytes()
+    assert e.npz_arrays()['offset'].tobytes()==a.npz_arrays()['offset'].tobytes()
+    np.testing.assert_array_equal(e.material.coordinates.decode(),x.astype(float))
+    assert e.diagnostics.initial_bad_faces==a.diagnostics.initial_bad_faces
+    assert e.diagnostics.source_degenerate==0 and e.diagnostics.new_degenerate==0
+    assert e.diagnostics.iterations==3
+
+
+@pytest.mark.parametrize("bits,x0",[
+    (8,[[.03033670037984848,.031014835461974144,.03130071982741356],
+        [.029247203841805458,.030979635193943977,.03215160593390465],
+        [.03024872951209545,.03110319748520851,.03167570382356644]]),
+    (10,[[.030131351202726364,.031028706580400467,.03206241875886917],
+         [.02994149550795555,.030873671174049377,.03222992271184921],
+         [.030199412256479263,.031062686815857887,.03208468109369278]])])
+def test_required_escapes_reapply_existing_face_quality_guards(bits,x0,monkeypatch):
+    import models.rss_vnext.mars_source_encoder_v1 as m
+    x=array(x0)
+    f=face([[0,1,2]])
+    a=encode_material_occurrences_v1(x,f,bits=bits)
+    assert a.diagnostics.escape_rows==0
+    # Restoring only row0 worsens the normal or area guard despite reducing
+    # coordinate error; do not skip the existing source face guard.
+    q=a.material.coordinates.decode().copy();q[0]=x[0]
+    v=np.cross(x.astype(float)[1]-x[0],x.astype(float)[2]-x[0])
+    w=np.cross(q[1]-q[0],q[2]-q[0])
+    ar,br=np.linalg.norm(v),np.linalg.norm(w)
+    angle=np.degrees(np.arccos(np.clip(v@w/(ar*br),-1,1)))
+    assert abs(br-ar)>0.1*ar or angle>5
+    b=encode_material_occurrences_v1(x,f,bits=bits,required_escape_rows=np.array([0],np.uint16))
+    assert b.diagnostics.max_relative_area<=.1 and b.diagnostics.max_normal_angle<=5
+    np.testing.assert_array_equal(b.npz_arrays()['escape_row'],[0,1,2])
+    monkeypatch.setattr(m,"_MAX_PRECISION_ITERATIONS",1)
+    with pytest.raises(ValueError,match="PRECISION_CLOSURE_LIMIT"):
+        encode_material_occurrences_v1(x,f,bits=bits,required_escape_rows=np.array([0]))
+
+
+@pytest.mark.parametrize("bad",[
+    1,[1],np.array(1),np.array([1.]),np.array([True]),np.array([1],object),
+    np.array([-1]),np.array([3]),np.array([1,1]),np.array([2**64-1],np.uint64),
+    np.array([[1]]),np.empty(0,np.float32),np.empty(0,bool),
+])
+def test_required_escape_rows_malformed_rejected(bad):
+    x=array([[0,0,0],[.1,0,0],[0,.1,0]]);f=face([[0,1,2]])
+    with pytest.raises(ValueError,match="REQUIRED_ESCAPE_ROWS"):
+        encode_material_occurrences_v1(x,f,required_escape_rows=bad)
+
+
+def test_explicit_escape_request_does_not_bypass_source_gauge():
+    with pytest.raises(ValueError,match="VERTEX_RANGE"):
+        encode_material_occurrences_v1(array([[np.nextafter(np.float32(.5),np.float32(1)),0,0]]),
+                                       face([]),required_escape_rows=np.array([0]))
+

@@ -33,12 +33,12 @@ def actor_topology_domain_v1(faces, vertex_count, actor_face_ids):
                 face_component_ids=fc,teacher_admission=False)
 
 
-def prepare_native_actor_topology_domain_candidate_v1(raw_candidate,record,*,review,expected_review_sha256):
+def prepare_native_actor_topology_domain_candidate_v1(raw_candidate,record,*,review,expected_review_sha256,terminal_projection=None):
     from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
     from .native_reference_render_plan_v1 import array_digest_v1
     from .native_trs_record_v1 import verify_native_trs_source_join_v1
     from .native_actor_scope_candidate_v1 import compile_native_actor_scope_candidate_v1
-    a,i,z,g=verify_native_trs_source_join_v1(raw_candidate,record)
+    a,i,z,g=verify_native_trs_source_join_v1(raw_candidate,record,terminal_projection=terminal_projection)
     scope=compile_native_actor_scope_candidate_v1(raw_candidate,review=review,expected_review_sha256=expected_review_sha256)
     return replay_native_actor_topology_domain_candidate_v1(record,scope)
 

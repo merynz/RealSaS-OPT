@@ -37,6 +37,7 @@ class NativeTRSRecordV1:
     node_ids: tuple
     arrays: Mapping
     reference_state_index: int = 0
+    terminal_projection_sha256: str | None = None
 
     @property
     def reference_state_id(self):
@@ -169,6 +170,12 @@ def read_native_trs_record_v1(identity,arrays,*,expected_candidate_sha256):
         for k in range(s):
             y=_replay(x,rows,cols,w,m[k],a["output_origin_offset"])
             _need(float(np.linalg.norm(y-a["posed_xyz"][k],axis=1).max())<=2e-5,"INDEPENDENT_XYZ_REPLAY")
+    terminal_projection_sha256=identity.get("terminal_projection_sha256")
+    _need(terminal_projection_sha256 is None or
+          (type(terminal_projection_sha256) is str and len(terminal_projection_sha256)==64
+           and all(c in "0123456789abcdef" for c in terminal_projection_sha256)
+           and identity.get("candidate_kind")=="EXPLICIT_TERMINAL_DEFORMATION_VIEW_CANDIDATE"),
+          "TERMINAL_PROJECTION_IDENTITY")
     # Keep an owned read-only snapshot. Callers cannot mutate input arrays
     # through the returned record; teacher receipts must bind any later casts.
     from types import MappingProxyType
@@ -176,10 +183,10 @@ def read_native_trs_record_v1(identity,arrays,*,expected_candidate_sha256):
     for v in a.values():v.setflags(write=False)
     return NativeTRSRecordV1(expected_candidate_sha256,identity["source_asset_sha256"],
         identity["source_candidate_sha256"],MappingProxyType(dict(identity["arrays"])),ids,p,nodes,
-        MappingProxyType(a),ri)
+        MappingProxyType(a),ri,terminal_projection_sha256)
 
 
-def verify_native_trs_source_join_v1(raw_candidate, record):
+def verify_native_trs_source_join_v1(raw_candidate, record, *, terminal_projection=None):
     """Exact F00 parent/address/chart join shared by native source channels.
 
     Does not qualify the record, source rights, carrier or any optional target.
@@ -194,9 +201,28 @@ def verify_native_trs_source_join_v1(raw_candidate, record):
           and i["source_asset_sha256"]==record.source_asset_sha256
           and all(array_digest_v1(v)==record.array_hashes[k] for k,v in z.items())
           and a["support"].all(),"F00_PIN")
-    g=project_native_palette_graph_v8(a["parent_ids"],a["palette_node_ids"],list(record.node_ids))
+    if terminal_projection is None:
+        _need(record.terminal_projection_sha256 is None,"EXPLICIT_TERMINAL_PROJECTION_REQUIRED")
+        g=project_native_palette_graph_v8(a["parent_ids"],a["palette_node_ids"],list(record.node_ids))
+        mapped=np.asarray(g["palette_to_axis"])[a["columns"]]
+    else:
+        from .native_terminal_deformation_projection_candidate_v1 import verify_native_terminal_deformation_projection_candidate_v1
+        _need(type(terminal_projection) is tuple and len(terminal_projection)==2,"PROJECTION_ARGUMENT")
+        projection,pin=terminal_projection
+        _need(record.terminal_projection_sha256==pin,"TERMINAL_RECORD_PROJECTION_PIN")
+        evidence=verify_native_terminal_deformation_projection_candidate_v1(raw_candidate,projection,
+            expected_projection_sha256=pin)["identity"]
+        g=project_native_palette_graph_v8(a["parent_ids"],np.asarray(evidence["deformation_palette"],np.int64),
+            list(record.node_ids))
+        axis_index={n:k for k,n in enumerate(record.node_ids)}
+        full_map=np.asarray([axis_index.get(int(n),-1) for n in a["palette_node_ids"]],np.int64)
+        mapped=full_map[a["columns"]]
+        _need(np.all(mapped>=0),"EXCLUDED_DEFORMATION_ENTRY")
+        g={**g,"terminal_projection_sha256":pin,
+           "original_source_graph":evidence["source_graph"],
+           "structural_only_native_nodes":evidence["excluded_native_nodes"]}
     _need(tuple(g["axis_parents"])==record.parents
-          and np.array_equal(np.asarray(g["palette_to_axis"])[a["columns"]],z["columns"])
+          and np.array_equal(mapped,z["columns"])
           and all(np.array_equal(a[k],z[k]) for k in
                   ("faces","native_vertex_rows","native_face_ids","primitive_owner","indptr","weights"))
           and np.array_equal(a["bind_vertices"].astype(np.float64)*float(z["input_scale"]),z["bind_vertices"]),
@@ -216,17 +242,17 @@ def prepare_native_trs_encoder_payload_v1(raw_candidate, record, *,
 
 
 def prepare_native_trs_geometry_payload_v1(raw_candidate, record, *,
-        sample_face_ids,sample_barycentric,sample_mask):
+        sample_face_ids,sample_barycentric,sample_mask,terminal_projection=None):
     """Candidate-only structural route. Derive raw connectivity; no layer labels."""
     return _prepare_native_trs_payload_v1(raw_candidate,record,
         carrier_layer_ids=None,carrier_component_ids=None,carrier_layer_namespace_sha256=None,
         sample_face_ids=sample_face_ids,sample_barycentric=sample_barycentric,
-        sample_mask=sample_mask,geometry_candidate=True)
+        sample_mask=sample_mask,geometry_candidate=True,terminal_projection=terminal_projection)
 
 
 def _prepare_native_trs_payload_v1(raw_candidate, record, *,
         carrier_layer_ids,carrier_component_ids,carrier_layer_namespace_sha256,
-        sample_face_ids,sample_barycentric,sample_mask,geometry_candidate):
+        sample_face_ids,sample_barycentric,sample_mask,geometry_candidate,terminal_projection=None):
     """Join the raw F00 owner and verified chart record on original addresses.
 
     The two witness types are deliberately disjoint. The structural candidate
@@ -235,7 +261,8 @@ def _prepare_native_trs_payload_v1(raw_candidate, record, *,
     """
     from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1,NativeFaceGeometryCandidateV1
     from models.rss_vnext.humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
-    a,i,z,g=verify_native_trs_source_join_v1(raw_candidate,record)
+    _need(terminal_projection is None or geometry_candidate,"PROJECTION_GEOMETRY_ONLY")
+    a,i,z,g=verify_native_trs_source_join_v1(raw_candidate,record,terminal_projection=terminal_projection)
     n=len(z["bind_vertices"]);m=len(z["faces"]);j=len(record.parents)
     qualify_humanoid_skin_capacity_v1(vertex_count=n,joint_count=j)
     sf=np.asarray(sample_face_ids);b=np.asarray(sample_barycentric);mask=np.asarray(sample_mask)

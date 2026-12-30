@@ -52,11 +52,11 @@ def _bound(owner,target):
 
 @torch.no_grad()
 def prepare_native_trs_structural_binding_candidate_v1(raw_candidate,record,payload,*,policy,
-        expected_scope_review_sha256):
+        expected_scope_review_sha256,terminal_projection=None):
     _need(type(policy) is MaterialRecordPolicyV1 and policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
         and _sha(expected_scope_review_sha256),"POLICY")
     policy.validate()
-    a,i,z,g=verify_native_trs_source_join_v1(raw_candidate,record)
+    a,i,z,g=verify_native_trs_source_join_v1(raw_candidate,record,terminal_projection=terminal_projection)
     t,d=resolve_native_trs_candidate_targets_v1(record,payload)
     w=payload["witness"]
     _need(type(w) is NativeFaceGeometryCandidateV1 and d is not None
@@ -69,6 +69,11 @@ def prepare_native_trs_structural_binding_candidate_v1(raw_candidate,record,payl
     faces=w.faces.detach().cpu()
     top=native_material_record_targets_v1(ref,faces,policy=policy)
     _need(torch.equal(top.restore_faces(),faces),"RECORD_ROUNDTRIP")
+    if terminal_projection is not None:
+        _need(payload["graph"].get("terminal_projection_sha256")==g["terminal_projection_sha256"]
+              and payload["graph"].get("original_source_graph")==g["original_source_graph"]
+              and payload["graph"].get("structural_only_native_nodes")==g["structural_only_native_nodes"],
+              "PROJECTION_PAYLOAD_PIN")
     # Check original-address round trip before issuing any binding.
     v=d["native_vertex_rows"];f=d["native_face_ids"]
     _need(np.array_equal(v[d["faces"]],z["faces"][f])
@@ -103,6 +108,12 @@ def prepare_native_trs_structural_binding_candidate_v1(raw_candidate,record,payl
         withheld_channels=["axis_semantic_frame","axis_body_role","legal_dof","control_relation",
             "indexed_socket","indexed_open_pin","slr","native_material_appearance","pixel_footprint_visibility"],
         training_admission=False,teacher_admission=False)
+    if terminal_projection is not None:
+        identity["terminal_source_projection"]=dict(projection_sha256=g["terminal_projection_sha256"],
+            original_source_graph_sha256=digest_json(g["original_source_graph"]),
+            structural_only_native_nodes=g["structural_only_native_nodes"],
+            action_graph_scope="DEFORMATION_VIEW_ONLY",
+            full_source_graph_preserved=True,teacher_admission=False)
     # No full source target bank copy: motion rows are streamed by the
     # existing record owner with the same pinned actor vertex address map.
     return dict(identity=identity,binding_sha256=digest_json(identity),reference_targets=t,
@@ -110,12 +121,12 @@ def prepare_native_trs_structural_binding_candidate_v1(raw_candidate,record,payl
 
 
 def verify_native_trs_structural_binding_candidate_v1(raw_candidate,record,payload,*,policy,
-        identity,expected_binding_sha256):
+        identity,expected_binding_sha256,terminal_projection=None):
     _need(type(identity) is dict and identity.get("schema")==SCHEMA
         and identity.get("teacher_admission") is False and identity.get("training_admission") is False
         and _sha(expected_binding_sha256) and digest_json(identity)==expected_binding_sha256,
         "EXTERNAL_PIN")
     actual=prepare_native_trs_structural_binding_candidate_v1(raw_candidate,record,payload,
-        policy=policy,expected_scope_review_sha256=identity.get("scope_review_sha256"))
+        policy=policy,expected_scope_review_sha256=identity.get("scope_review_sha256"),terminal_projection=terminal_projection)
     _need(actual["identity"]==identity and actual["binding_sha256"]==expected_binding_sha256,"REPLAY_DRIFT")
     return actual

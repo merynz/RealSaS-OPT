@@ -94,7 +94,7 @@ def resolve_native_trs_candidate_targets_v1(record,payload):
     return t,domain
 
 
-def prepare_native_actor_trs_payload_candidate_v1(raw_candidate,record,full_payload,*,review,expected_review_sha256):
+def prepare_native_actor_trs_payload_candidate_v1(raw_candidate,record,full_payload,*,review,expected_review_sha256,terminal_projection=None):
     """Use the real F00+TRS scope owner, then build the compact geometry witness."""
     import copy
     t,foreign=resolve_native_trs_candidate_targets_v1(record,full_payload)
@@ -107,7 +107,7 @@ def prepare_native_actor_trs_payload_candidate_v1(raw_candidate,record,full_payl
         and full_payload["sample_mask"].dtype==torch.bool,"FULL_SOURCE_REQUIRED")
     w.replay_geometry_v1()
     domain=prepare_native_actor_topology_domain_candidate_v1(raw_candidate,record,review=review,
-        expected_review_sha256=expected_review_sha256)
+        expected_review_sha256=expected_review_sha256,terminal_projection=terminal_projection)
     sf,bary,mask=(x.detach().cpu().numpy().copy() for x in
         (w.sample_face_ids,w.sample_barycentric,full_payload["sample_mask"]))
     rows,ids,b,m,pin=_samples(domain,sf,bary,mask)

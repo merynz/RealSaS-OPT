@@ -1,0 +1,9 @@
+# MARS research preflight v1 (opt-in)
+
+The research-only utilities under `tools/truth_foundry` do not modify the native Factory, its source-byte authorities, F00/F16 binders, V181 trainer, compiler, or default producer.
+
+- `require_humanoid_visual_roster_v1` reads exact caller-pinned review bytes and verifies that every requested actor occurs once, has an explicit visual-scope pass and a structurally valid visual evidence locator, and is not quarantined. It does not claim to inspect visual pixels, validate original source binding, or admit a task. The user/reviewer must have independently examined actual source visuals and the existing native Factory's mathematical/rights/task gates remain required.
+- `ValidationSelectorV1` enforces three disjoint nonempty reviewed family group lists and validation-only metric keys, records group-macro values, and freezes best checkpoint selection at the patience boundary. `exact_best` separates absolute best selection from meaningful patience resets; `material_delta_best` explicitly reproduces legacy material-delta selection. Fixed-budget runs can finish without selecting from the held test. The trainer owns actual model and RNG/optimizer checkpoint bytes.
+- `freeze_fit_receipts_v1` checks the exact preregistered run set, pinned fit receipt bytes, declared training-only split, budget and checkpoint digest fields before returning a barrier receipt. The caller separately verifies checkpoint bytes and controls physical test access. No held-data access or training authority is conferred.
+
+Suggested notebook stdout: describe hypothesis and data scopes, announce arm/seed and total arms, periodically show step/budget, validation metric and best checkpoint/early stop boundary, then summarize completed fits and test release. Save full machine-readable metrics separately. The only public fixtures are synthetic; private source evidence and fitted artifacts stay out of this repository.

@@ -67,7 +67,7 @@ def native_addressed_base_from_verified_result_v181(result):
         joint_latent=zj.detach().float().clone())
 
 @torch.no_grad()
-def decode_native_addressed_base_v181(model,payload,*,max_candidate_slots,max_weights,max_faces):
+def decode_native_addressed_base_v181(model,payload,*,max_candidate_slots,max_weights,max_faces,explicit_parents=None):
     """Actual source-free V172 base; typed structure is explicit D, not inferred."""
     from . import native_material_training_v1 as mt
     d=model.tessa.material_domain
@@ -105,7 +105,7 @@ def decode_native_addressed_base_v181(model,payload,*,max_candidate_slots,max_we
     adapter=CanonicalGridAdapterV1.from_extent(support.amin(0),support.amax(0),fill=1.)
     semantic=mt._material_semantic_context(model,out,faces)
     memory=mt._memory(model,out,faces,semantic_context=semantic)
-    core=mt.read_native_factorized_core_v1(model,out,memory,adapter,latent=z)
+    core=mt.read_native_factorized_core_v1(model,out,memory,adapter,latent=z,**({} if explicit_parents is None else {"explicit_parents":explicit_parents}))
     order=list(core["material_order"]);parents=core["parents"]
     require180(sorted(order)==list(range(j)) and not core["fit_parent_addresses"],"BASE_GRAPH")
     context,_,_=mt._surface_context(model,out,faces,native_incidence_only=True)
@@ -147,10 +147,10 @@ def align_native_addressed_targets_v181(base,result,source_targets):
     return targets
 
 @torch.no_grad()
-def decode_native_addressed_packet_v181(model,codec,payload,ext,*,expected_pins,limits):
+def decode_native_addressed_packet_v181(model,codec,payload,ext,*,expected_pins,limits,explicit_parents=None):
     """No source object, source ID, targets, source topology or fit parents."""
     require180(native_addressed_codec_pins_v181(model,codec)==expected_pins,"CHECKPOINT_PIN")
-    base=decode_native_addressed_base_v181(model,payload,**limits)
+    base=decode_native_addressed_base_v181(model,payload,**limits,**({} if explicit_parents is None else {"explicit_parents":explicit_parents}))
     out=decode_residual_v181(base,codec,ext)
     return {**out,"faces":base["faces"],"record_offsets":base["offsets"],
             "compiler_admission":False,"training_admission":False,"generated_from_image":False}

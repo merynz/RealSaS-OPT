@@ -865,7 +865,7 @@ class MaterialDomainV1(nn.Module):
 
     def _encode_native_features(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
-                      appearance=None,exchange_vertices=True,canonical_xyz=None,bind_context=None,geometry_candidate=False):
+                      appearance=None,exchange_vertices=True,canonical_xyz=None,bind_context=None,geometry_candidate=False,generated_candidate=False):
         v=(witness.vertices if canonical_xyz is None else canonical_xyz).detach()
         native_skin=skin.detach()
         f=witness.faces
@@ -923,7 +923,8 @@ class MaterialDomainV1(nn.Module):
         s=s+self.skin_to_surface((skin@a[0])[None])
         # Exact native P1 x P1 integral, no vertex ordinal or nearest transfer.
         pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],
-            vertex_weights=native_skin,centroid_xyz=canonical_xyz,geometry_candidate=geometry_candidate)
+            vertex_weights=native_skin,centroid_xyz=canonical_xyz,geometry_candidate=geometry_candidate,
+            generated_candidate=generated_candidate)
         a=a+self.surface_to_bone(torch.cat((pooled["feature"],pooled["centroid"]),dim=-1).to(dtype))[None]
         if exchange_vertices:
             if self.encode_blocks is None:

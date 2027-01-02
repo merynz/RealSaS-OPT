@@ -2492,7 +2492,7 @@ def material_dispatch_seed_v1(source_binding_sha256,generation_checkpoint_sha256
                           "big")%(2**63)
 
 
-def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,latent=None,fit_parents=None):
+def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,latent=None,fit_parents=None,explicit_parents=None):
     """The same source-free graph/bind/TRS readout for native fit and free replay.
 
     Fit parents only choose the already verified AE action address order for
@@ -2509,6 +2509,8 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,latent=N
     n=out.articulation_h.shape[1]
     graph=axis.read_factorized_native_graph_v1(memory,joint_count=n)
     selected=getattr(axis,"v155_latent_parent",None) is not None
+    if explicit_parents is not None and (not selected or fit_parents is not None):
+        raise ValueError("MARS_EXPLICIT_GRAPH_POLICY")
     if selected:
         from .material_canonical_frame_v1 import canonical_axis_bins_v1
         from .material_record_exchange_v1 import CoupledMaterialRecordLatentsV1
@@ -2520,7 +2522,12 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,latent=N
         raw_z=latent.articulation[0].float()
         bins=canonical_axis_bins_v1(raw_z[:,:3],canonical_adapter,
             coord_min=cfg.coord_min,coord_max=cfg.coord_max,coord_bins=cfg.coord_bins)
-        graph={**graph,"parent_logits":axis.v155_latent_parent(raw_z),
+        if explicit_parents is None:
+            parent_logits=axis.v155_latent_parent(raw_z)
+        else:
+            from .mars_physical_target_lane_v1 import explicit_parent_logits_v1
+            parent_logits=explicit_parent_logits_v1(raw_z,explicit_parents,allow_forest=cfg.allow_deform_forest)
+        graph={**graph,"parent_logits":parent_logits,
             "coord_logits":raw_z.new_full((n,3,cfg.coord_bins),-16.).scatter_(-1,bins[...,None],0.)}
 
     if fit_parents is None:

@@ -183,7 +183,7 @@ jobs:
         run: python -m pytest -q tests/models/test_native_record_refinement_v66.py tests/models/test_native_addressed_codec_v181.py tests/models/test_native_addressed_training_v181.py
       - name: Opt-in MARS research preflight regression
         run: |
-          python -m pytest -q tests/models/test_mars_research_preflight_v1.py
+          python -m pytest -q tests/models/test_mars_research_preflight_v1.py tests/models/test_mars_chart_z_v1.py
           python -O tests/models/test_mars_research_preflight_v1.py -q
       - name: Syntax-compile promoted model packages
         run: |

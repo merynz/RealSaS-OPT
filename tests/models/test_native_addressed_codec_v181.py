@@ -121,3 +121,45 @@ def test_source_inventory_does_not_truncate_or_auto_qualify():
     assert row["channels"]["body_role_unknown"]==4 and row["channels"]["parent_control_known"] is None
     assert row["source_rows_gt_k4"]==3 and torch.equal(bound["skin"],original)
     assert not row["teacher_admission"] and not row["training_admission"]
+
+
+def test_mars_physical_lane_address_order_and_context_transport():
+    from models.rss_vnext.mars_physical_target_lane_v1 import (
+        physical_lane_from_targets_v1,materialize_physical_targets_v1,encode_physical_lane_v1)
+    base,codec,target=_case()
+    lane=physical_lane_from_targets_v1(base,target)
+    restored=materialize_physical_targets_v1(base,lane)
+    assert torch.allclose(restored["skin"],target["skin"],atol=1e-6)
+    assert torch.allclose(restored["bind_parameters"],target["bind_parameters"],atol=1e-6)
+    # Same discrete identity, new decoded AXIS base. Recondition from physical lane.
+    new=deepcopy(base)
+    new["core"]["pose"]["translation"]=base["core"]["pose"]["translation"]+.12
+    new["core"]["bind_relation"]=NativeMaterialBindRelationV1(
+        base["core"]["bind_relation"].xyz+.07,base["core"]["bind_relation"].parameters.clone())
+    ext=encode_physical_lane_v1(new,codec,lane)
+    d=decode_residual_v181(new,codec,ext)
+    assert torch.allclose(d["bind"].xyz,target["bind_xyz"],atol=2e-6)
+    assert torch.allclose(d["skin"],target["skin"],atol=2e-6)
+    assert torch.allclose(d["pose"]["translation"],target["pose"]["translation"],atol=2e-6)
+    bad={**lane,"support_raw":lane["support_raw"].clone()}
+    bad["support_raw"][1,1]=bad["support_raw"][1,0]
+    with pytest.raises(ValueError,match="RAW_DUPLICATE"):
+        materialize_physical_targets_v1(base,bad)
+    bad={**lane,"rotation6d":torch.zeros_like(lane["rotation6d"])}
+    with pytest.raises(ValueError,match="ROTATION"):
+        materialize_physical_targets_v1(base,bad)
+    bad={**lane,"support_weight":lane["support_weight"]*.5}
+    with pytest.raises(ValueError,match="SIMPLEX"):
+        materialize_physical_targets_v1(base,bad)
+
+def test_mars_explicit_raw_graph_lane_rejects_cycles_and_invalid_roots():
+    from models.rss_vnext.mars_physical_target_lane_v1 import explicit_parent_logits_v1
+    z=torch.randn(4,11)
+    parents=(2,3,-1,0)
+    p=explicit_parent_logits_v1(z,parents)
+    assert tuple(p.argmax(-1).tolist())==(2,3,4,0)
+    assert not torch.isfinite(p[:,:4].diagonal()).any()
+    for bad in [(1,0,-1,2),(-1,-1,0,2),(True,3,-1,0),(2,9,-1,0)]:
+        with pytest.raises(ValueError,match="GRAPH"):
+            explicit_parent_logits_v1(z,bad)
+    assert explicit_parent_logits_v1(z,(-1,-1,0,2),allow_forest=True).shape==(4,5)
